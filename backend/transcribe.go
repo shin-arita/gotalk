@@ -60,8 +60,13 @@ func callTranscribe(ctx context.Context, apiKey, model string, audioData []byte,
 		return "", nil, err
 	}
 	fields := [][2]string{{"model", model}, {"response_format", "json"}}
+	// The API takes ISO 639-1 codes, so the region is dropped and both Chinese scripts become one hint.
+	sent := map[string]bool{}
 	for _, l := range languages {
-		fields = append(fields, [2]string{"languages[]", strings.ToLower(l)})
+		if code := strings.ToLower(baseLangCode(l)); !sent[code] {
+			sent[code] = true
+			fields = append(fields, [2]string{"languages[]", code})
+		}
 	}
 	if prompt != "" {
 		fields = append(fields, [2]string{"prompt", prompt})

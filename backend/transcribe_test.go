@@ -25,11 +25,11 @@ func TestCallTranscribe_Request(t *testing.T) {
 		}
 		return fakeHTTPResponse(http.StatusOK, `{"text":" 你好 ","languages":[{"code":"ZH-CN"},{"code":""}]}`), nil
 	})
-	text, detected, err := callTranscribe(context.Background(), "k", "gpt-transcribe", []byte("a"), "a.webm", []string{"zh-CN", "ja"}, "hint")
+	text, detected, err := callTranscribe(context.Background(), "k", "gpt-transcribe", []byte("a"), "a.webm", []string{"zh-CN", "ja", "zh-TW"}, "hint")
 	if err != nil || text != "你好" || !slices.Equal(detected, []string{"zh-cn"}) {
 		t.Fatalf("text=%q detected=%v err=%v", text, detected, err)
 	}
-	if !slices.Equal(form["languages[]"], []string{"zh-cn", "ja"}) || !slices.Equal(form["model"], []string{"gpt-transcribe"}) ||
+	if !slices.Equal(form["languages[]"], []string{"zh", "ja"}) || !slices.Equal(form["model"], []string{"gpt-transcribe"}) ||
 		!slices.Equal(form["response_format"], []string{"json"}) || !slices.Equal(form["prompt"], []string{"hint"}) {
 		t.Errorf("form=%v", form)
 	}
