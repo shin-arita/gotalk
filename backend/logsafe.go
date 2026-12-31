@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -61,16 +60,6 @@ func logDetectedLangs(codes []string) string {
 		safe = append(safe, code)
 	}
 	return strings.Join(safe, "+")
-}
-
-// logFileExt returns the audio file extension when it is one the frontend sends, otherwise "other".
-// The file name itself is never logged.
-func logFileExt(name string) string {
-	switch ext := strings.ToLower(filepath.Ext(name)); ext {
-	case ".webm", ".mp4", ".ogg":
-		return ext
-	}
-	return "other"
 }
 
 // logRunes returns the number of characters (runes) in s, logged instead of the text itself.

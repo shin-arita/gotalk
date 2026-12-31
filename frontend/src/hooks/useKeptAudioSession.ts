@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'react'
 import * as keptMic from '../audio/keptMic'
+import { MAX_RECORDING_SECONDS } from '../audio/wav'
 
 // 通訳の画面の録音のセッション。マイクを閉じない（docs/speech-flow.md）。マイク（stream）は keptMic が
 // ページ全体で1つ持ち、このセッションは track の stop() を呼ばず、track に listener も付けない。
@@ -24,6 +25,8 @@ export interface AudioSessionCallbacks {
   onTranscript: (transcript: string) => void
   // 音量（0 から 1）と、音量の取得を始めてからの時間（ミリ秒）。波紋の表示に使う
   onLevel: (amplitude: number, elapsedMs: number) => void
+  // 録音の成立から 60 秒たった。画面は、利用者の停止と同じように止めて送る
+  onTimeLimit: () => void
   // 利用者の停止で、録音の最後のデータがそろい、マイク OFF が成立した後に呼ぶ
   onRecordingStopped: (blob: Blob) => void
   // 録音の成立の後の失敗（録音の途中の MediaRecorder の onerror、利用者の停止での stop() の例外など）。
@@ -155,6 +158,7 @@ interface Session {
   stopRequested: boolean
   recorderStopped: boolean
   stopTimer: ReturnType<typeof setTimeout> | null
+  limitTimer: ReturnType<typeof setTimeout> | null
   chunks: Blob[]
   mimeType: string
   diag: KeptAudioSessionDiagnostics
@@ -217,6 +221,13 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
     }
   }
 
+  const clearLimitTimer = (s: Session) => {
+    if (s.limitTimer !== null) {
+      clearTimeout(s.limitTimer)
+      s.limitTimer = null
+    }
+  }
+
   const clearStopTimer = (s: Session) => {
     if (s.stopTimer !== null) {
       clearTimeout(s.stopTimer)
@@ -257,6 +268,7 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
   const release = (s: Session): Promise<void> => {
     s.stopRequested = true
     clearStopTimer(s)
+    clearLimitTimer(s)
     stopRecognition(s)
     stopLevelMeter(s)
     const closed = releaseLevelMeter(s)
@@ -407,6 +419,7 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
       stopRequested: false,
       recorderStopped: false,
       stopTimer: null,
+      limitTimer: null,
       chunks: [],
       mimeType: '',
       diag: newDiagnostics(id),
@@ -500,6 +513,12 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
       return
     }
 
+    s.limitTimer = setTimeout(() => {
+      s.limitTimer = null
+      if (!isActive(id) || s.stopRequested) return
+      logEvent('recording_time_limit', id)
+      callbacks().onTimeLimit()
+    }, MAX_RECORDING_SECONDS * 1000)
     logEvent('recording_started', id)
     callbacks().onRecordingStarted()
     if (!isActive(id)) return
@@ -517,6 +536,7 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
     s.stopReason = 'user'
     s.diag.stopReason = 'user'
     logEvent('user_stop', s.id)
+    clearLimitTimer(s)
     stopRecognition(s)
     stopLevelMeter(s)
     releaseLevelMeter(s)

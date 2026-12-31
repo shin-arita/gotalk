@@ -101,7 +101,7 @@ func TestInterpret_EmptyTranscription(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	m := newRecordingMock(t, `{"text":" ","languages":[]}`)
 	rec := httptest.NewRecorder()
-	interpretHandler(rec, buildInterpret(t, []byte("audio"), map[string]string{"myLanguage": jaLang, "theirLanguage": enLang, "speaker": "ja"}))
+	interpretHandler(rec, buildInterpret(t, testRecording, map[string]string{"myLanguage": jaLang, "theirLanguage": enLang, "speaker": "ja"}))
 	assertErrorCode(t, rec, http.StatusBadGateway, codeUpstreamError)
 	if len(m.urls) != 1 {
 		t.Fatalf("calls=%v", m.urls)

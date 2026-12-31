@@ -210,7 +210,7 @@ func buildInterpretRequestFull(t *testing.T, filename string, fields map[string]
 	if err != nil {
 		t.Fatal(err)
 	}
-	part.Write([]byte("audio"))
+	part.Write(testRecording)
 	for k, v := range fields {
 		if err := mw.WriteField(k, v); err != nil {
 			t.Fatal(err)
@@ -249,7 +249,7 @@ func TestLogging_InterpretDoesNotLogUtterance(t *testing.T) {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
 		got := logs.String()
-		assertLogIncludes(t, got, "speaker=ja fileExt=.webm")
+		assertLogIncludes(t, got, "speaker=ja audioMs=1")
 		assertLogIncludes(t, got, "interpret: transcript runes=13 src=ja tgt=en")
 		assertLogExcludes(t, got, "博多", "秘密の会議", "SECRETOUT", "SECRETBT", "Hakata", "secret-file-name")
 	})
@@ -269,7 +269,7 @@ func TestLogging_InterpretDoesNotLogUtterance(t *testing.T) {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
 		got := logs.String()
-		assertLogIncludes(t, got, "speaker=invalid fileExt=other")
+		assertLogIncludes(t, got, "speaker=invalid audioMs=1")
 		assertLogExcludes(t, got, "EVILSPEAKER", "SECRETNAME", "秘密の会議")
 	})
 
@@ -466,9 +466,6 @@ func TestLogHelpers(t *testing.T) {
 		{logSpeaker("ko", my, their), "invalid"},
 		{logSpeaker("", my, their), "invalid"},
 		{logSpeaker("x", LangInfo{ID: "x"}, their), "other"},
-		{logFileExt("recording.MP4"), ".mp4"},
-		{logFileExt("secret.txt"), "other"},
-		{logFileExt("noext"), "other"},
 	}
 	for i, c := range cases {
 		if c.got != c.want {

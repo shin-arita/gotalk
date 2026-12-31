@@ -18,9 +18,9 @@ import (
 
 const (
 	// maxInterpretBodyBytes is the most bytes accepted for a whole /api/interpret request body.
-	maxInterpretBodyBytes = 3 << 19 // 1.5 MiB
-	// maxAudioBytes is the most bytes accepted for the audio part of /api/interpret.
-	maxAudioBytes = 1 << 20 // 1 MiB
+	maxInterpretBodyBytes = 2 << 20 // 2 MiB
+	// maxAudioBytes is the most bytes accepted for the audio part of /api/interpret (60 seconds).
+	maxAudioBytes = wavHeaderBytes + maxPCMBytes
 	// maxPhotoBodyBytes is the most bytes accepted for a whole /api/photo request body.
 	maxPhotoBodyBytes = 1 << 20 // 1 MiB
 	// maxJSONBodyBytes is the most bytes accepted for a /api/translate or /api/tts request body.

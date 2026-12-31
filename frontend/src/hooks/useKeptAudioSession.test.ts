@@ -43,6 +43,7 @@ function makeCallbacks(overrides: Partial<AudioSessionCallbacks> = {}) {
     onStartFailed: vi.fn(),
     onTranscript: vi.fn(),
     onLevel: vi.fn(),
+    onTimeLimit: vi.fn(),
     onRecordingStopped: vi.fn(),
     onRecorderError: vi.fn(),
     isRecordingStatus: vi.fn(() => true),
@@ -399,6 +400,24 @@ describe('useKeptAudioSession: user stop', () => {
     session.stop()
     session.stop()
     expect(recorders.instances[0].stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports the time limit once after 60 seconds, and only while recording', async () => {
+    vi.useFakeTimers()
+    const { session, callbacks } = await startFirst()
+    vi.advanceTimersByTime(59_999)
+    expect(callbacks.onTimeLimit).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(callbacks.onTimeLimit).toHaveBeenCalledTimes(1)
+    await session.abort('cancel')
+    // 止めた録音と中断した録音の時計は残らない
+    for (const end of [() => session.stop(), () => session.abort('hidden')]) {
+      await session.start('ja-JP')
+      vi.advanceTimersByTime(30_000)
+      void end()
+      vi.advanceTimersByTime(60_000)
+    }
+    expect(callbacks.onTimeLimit).toHaveBeenCalledTimes(1)
   })
 
   it('sends without a failure when onstop arrives before the watchdog', async () => {

@@ -38,7 +38,7 @@ API のエラーは、日本語の文字列ではなく `ApiError`（`frontend/s
 | `daily_limit_reached` | 本日の利用上限に達しました<br>明日またお試しください | Backend の `daily_limit_reached`（429）。日本時間の0時に戻る |
 | `timeout` | 処理に時間がかかっています<br>もう一度お試しください | Backend の `timeout`（504） |
 | `tts_too_long` | この翻訳は長すぎます<br>読み上げは500文字までです | 読み上げる翻訳が 500 文字を超える場合（Frontend の確認）と、`/api/tts` の `input_too_large`。500 は `TTS_MAX_CHARS` から作ります |
-| `recording_too_long` | 録音が長すぎます<br>短く区切って話してください | `/api/interpret` の 413（本文の形式によらない）と、送る前の録音のサイズの確認で上限を超えた場合 |
+| `recording_too_long` | 録音が長すぎます<br>短く区切って話してください | `/api/interpret` の 413（本文の形式によらない）。録音は 60 秒で自動で止まるので、ふつうは出ない |
 | `microphone_denied` | マイクへのアクセスが許可されていません | `getUserMedia` が失敗した場合（エラーの `name` によらない。`NotAllowedError`、`SecurityError`、`NotFoundError`、`NotReadableError` など） |
 | `recording_start_failed` | うまく録音を始められませんでした<br>もう一度お願いします | 録音の成立の**前**の失敗：`getUserMedia` の成功の後、録音の成立までに失敗した場合（audio track がない、track が `live` でない、`MediaRecorder` の作成や `start()` の例外）。録音の成立の後の失敗には使いません |
 | `recording_failed` | うまく録音できませんでした<br>もう一度お願いします | 録音の成立の**後**の失敗：録音の途中の `MediaRecorder` の `onerror`、利用者の停止で `MediaRecorder` の `stop()` が例外を出した場合、`onstop` が見張りの時間（`RECORDER_STOP_TIMEOUT_MS`、今は 10 秒）以内に届かなかった場合、利用者の停止の前に `MediaRecorder` が自分で止まった場合（マイクの track が終わったときなど）。音声認識の文字がなく、録音のデータが 1024 バイト未満で、録音の長さが 1 秒未満の場合（押してすぐ止めた）。どの場合も録音は Backend に送りません（[speech-flow.md](speech-flow.md) の「10. エラー処理」） |

@@ -335,7 +335,7 @@ iPhone の Chrome などで、タップのたびに「マイクへのアクセ�
 
 ## 8. 録音終了後
 
-`stopRecording` は録音終了時の入口です。`statusRef.current` が `recording` でない場合は何もしません。
+`stopRecording` は録音終了時の入口です。国旗のタップと、録音の成立から 60 秒たったとき（hook の `onTimeLimit`）に呼びます。60 秒で止まったときも、そのまま翻訳に進みます。`statusRef.current` が `recording` でない場合は何もしません。
 
 処理内容は以下です（[6.4 利用者の停止と中断の片付けの違い](#64-利用者の停止と中断の片付けの違い)）。
 
@@ -347,7 +347,7 @@ iPhone の Chrome などで、タップのたびに「マイクへのアクセ�
 
 `callInterpretApi` は `/api/interpret` に次を `multipart/form-data` で送信します。
 
-- `audio`：録音データ。ファイル名は `recording.webm`、`recording.mp4`、`recording.ogg` のいずれか
+- `audio`：`recording.wav`。`transcript` がないときは、録音を 16kHz・モノラル・16ビットの WAV に直したもの（60 秒まで）。あるときは録音を使わないので、空のファイル（`frontend/src/audio/wav.ts` の `recordingToWav`）。ブラウザが録音を開けなかったときは送らず、`recording_failed` を表示する
 - `myLanguage`：タップされた国旗の言語の `{ id, label }`
 - `theirLanguage`：もう一方の言語の `{ id, label }`
 - `speaker`：タップされた国旗の言語 ID

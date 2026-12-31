@@ -19,6 +19,8 @@ import type { FakeStream } from '../test/audioMocks'
 
 // 録音のデータ。マイクの音が来ていないかの判定（MIN_INTERPRET_AUDIO_BYTES 未満は送らない）に掛からない大きさにする
 const AUDIO_DATA = 'a'.repeat(MIN_INTERPRET_AUDIO_BYTES)
+// 録音の n バイトから作られる WAV の大きさ（test/setup.ts の OfflineAudioContext の代わり）
+const wavSize = (bytes: number) => 44 + bytes * 2
 
 const [ja, en] = LANGUAGES
 const jaEn = (key: MessageKey) => getLocalizedMessage(key, 'ja', 'en')
@@ -266,7 +268,7 @@ describe('InterpreterPage audio lifecycle: user stop', () => {
     await finishRecorder(0, 'cde')
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const audio = (fetchCalls[0].options.body as FormData).get('audio') as Blob
-    expect(audio.size).toBe(MIN_INTERPRET_AUDIO_BYTES + 3)
+    expect(audio.size).toBe(wavSize(MIN_INTERPRET_AUDIO_BYTES + 3))
     expect(stream.tracks[0].stop).not.toHaveBeenCalled()
     expect(isProcessing()).toBe(true)
   })
@@ -285,6 +287,57 @@ describe('InterpreterPage audio lifecycle: user stop', () => {
   })
 })
 
+describe('InterpreterPage audio lifecycle: 60 seconds', () => {
+  it('stops by itself and goes on to the translation', async () => {
+    vi.useFakeTimers()
+    renderPage()
+    await startJaRecording()
+    await act(async () => { vi.advanceTimersByTime(59_999) })
+    expect(recorders.instances[0].stop).not.toHaveBeenCalled()
+    await act(async () => { vi.advanceTimersByTime(1) })
+    expect(recorders.instances[0].stop).toHaveBeenCalledTimes(1)
+    await finishRecorder(0)
+    expect(fetchCalls.map(c => c.url)).toEqual(['/api/interpret'])
+    expect(isProcessing()).toBe(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
+
+describe('InterpreterPage audio lifecycle: the audio that is sent', () => {
+  const audioFile = () => (fetchCalls[0].options.body as FormData).get('audio') as File
+
+  it('sends the recording as WAV when there is no transcript', async () => {
+    renderPage()
+    await startJaRecording()
+    await tapStop()
+    await finishRecorder(0)
+    expect(audioFile().name).toBe('recording.wav')
+    expect(audioFile().type).toBe('audio/wav')
+  })
+
+  it('sends an empty file when there is a transcript, because the recording is not used', async () => {
+    renderPage()
+    await startJaRecording()
+    act(() => { recognitions.instances[0].onresult?.({ results: [[{ transcript: 'こんにちは' }]] }) })
+    await tapStop()
+    await finishRecorder(0)
+    expect((fetchCalls[0].options.body as FormData).get('transcript')).toBe('こんにちは')
+    expect(audioFile().size).toBe(0)
+  })
+
+  it('sends nothing and shows recording_failed when the browser cannot open the recording', async () => {
+    const decode = vi.spyOn(OfflineAudioContext.prototype, 'decodeAudioData').mockRejectedValue(new DOMException('x', 'EncodingError'))
+    renderPage()
+    await startJaRecording()
+    await tapStop()
+    await finishRecorder(0)
+    expect(decode).toHaveBeenCalledTimes(1)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(alertText()).toBe(jaEn('recording_failed'))
+    expect(jaTalk()).not.toBeDisabled()
+  })
+})
+
 describe('InterpreterPage audio lifecycle: user stop edge cases (JJ1)', () => {
   it('waits for onstop and sends the whole recording when the recorder has become inactive by itself', async () => {
     renderPage()
@@ -296,7 +349,7 @@ describe('InterpreterPage audio lifecycle: user stop edge cases (JJ1)', () => {
     expect(jaTalk()).toBeDisabled()
     await finishRecorder(0)
     expect(fetchCalls.map(c => c.url)).toEqual(['/api/interpret'])
-    expect(((fetchCalls[0].options.body as FormData).get('audio') as Blob).size).toBe(MIN_INTERPRET_AUDIO_BYTES)
+    expect(((fetchCalls[0].options.body as FormData).get('audio') as Blob).size).toBe(wavSize(MIN_INTERPRET_AUDIO_BYTES))
     expect(stream.tracks[0].stop).not.toHaveBeenCalled()
   })
 
@@ -478,7 +531,7 @@ describe('InterpreterPage audio lifecycle: stale callbacks (3.11-11)', () => {
     await tapStop()
     await finishRecorder(1, `new${AUDIO_DATA}`)
     expect(fetchCalls).toHaveLength(1)
-    expect(((fetchCalls[0].options.body as FormData).get('audio') as Blob).size).toBe(MIN_INTERPRET_AUDIO_BYTES + 3)
+    expect(((fetchCalls[0].options.body as FormData).get('audio') as Blob).size).toBe(wavSize(MIN_INTERPRET_AUDIO_BYTES + 3))
   })
 })
 
@@ -781,7 +834,7 @@ describe('InterpreterPage audio lifecycle: bfcache (3.11-18)', () => {
 
     await tapStop()
     await finishRecorder(1, `new${AUDIO_DATA}`)
-    expect(((fetchCalls[0].options.body as FormData).get('audio') as Blob).size).toBe(MIN_INTERPRET_AUDIO_BYTES + 3)
+    expect(((fetchCalls[0].options.body as FormData).get('audio') as Blob).size).toBe(wavSize(MIN_INTERPRET_AUDIO_BYTES + 3))
   })
 
   it('shares the late getUserMedia of session 1 with session 2 after bfcache (18-b)', async () => {
