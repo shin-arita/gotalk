@@ -49,11 +49,12 @@ flowchart LR
 | Backend | `backend/transcribe.go` | 文字起こしの呼び出しと、話した言語（翻訳の向き）の決定 |
 | Backend | `backend/tts.go` | 読み上げ。提供元は `speechSynthesizer` の差し替えで変えられる（今は OpenAI Realtime API だけ） |
 | Backend | `backend/cost.go` | OpenAI の呼び出し1回の最大の費用と、返ってきた使用量からの費用 |
+| Backend | `backend/staging.go` | ステージングの合言葉と、期限付きの印の確かめ |
 | Backend | `backend/ratelimit.go` | 回数の制限（全体の流量、同時の処理数、1日と1か月の枠、IP ごとの制限） |
 | Backend | `backend/photo.go` | `/api/photo` の handler、画像と Structured Outputs の OpenAI 呼び出し（`callOpenAIVision`）、応答の確かめ |
 | Backend | `backend/propnoun.go` | 固有名詞抽出、プレースホルダ保護、復元、検証、リトライ |
 | Runtime | `docker-compose.yml` | frontend / backend / frontend-dev / backend-dev の Compose 定義 |
-| Runtime | `docker-compose.staging.yml` | ステージングだけで使う override（`frontend`、`backend` の `mem_limit`） |
+| Runtime | `docker-compose.staging.yml` | ステージングだけで使う override（`frontend`、`backend` の `mem_limit` と、合言葉の設定） |
 | CI/CD | `.github/workflows/*.yml` | CI、CD、Codex review ラベル運用 |
 
 ## 3. Frontend の責務

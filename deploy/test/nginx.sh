@@ -24,6 +24,7 @@ done
 chmod -R a+rX "$work"
 
 docker run -d --name "$name" -v "$work/conf.d:/etc/nginx/conf.d:ro" -v "$root/deploy/server/nginx/tls.conf:/etc/nginx/snippets/gotalk-tls.conf:ro" \
+  -v "$root/deploy/server/nginx/proxy.conf:/etc/nginx/snippets/gotalk-proxy.conf:ro" \
   -v "$work/live:/etc/letsencrypt/live:ro" \
   -v "$work/acme:/var/www/gotalk-acme:ro" "$image" >/dev/null || exit 1
 failed=0
@@ -32,6 +33,7 @@ failed=0
 expect() { if [[ "$2" = $3 ]]; then echo "OK $1"; else echo "NG $1: $2"; failed=1; fi; }
 
 sleep 1
+docker logs "$name" 2>&1 | grep -E "emerg|warn"
 syntax=$(docker exec "$name" nginx -t 2>&1)
 expect "文法の検査が通る" "$syntax" "*test is successful*"
 expect "警告がない" "$(grep -c warn <<<"$syntax")" 0
@@ -56,7 +58,24 @@ expect "/api/interpret: 2.5 MiB は nginx を通る" "$(code "$app" /api/interpr
 expect "/api/interpret: 3 MiB を超えると nginx が断る" "$(code "$app" /api/interpret --data-binary "@$work/3m1")" 413
 expect "ほかの /api/: 2 MiB を超えると nginx が断る" "$(code "$app" /api/photo --data-binary "@$work/2m1")" 413
 
-for path in / /api/translate; do expect "ステージングは見せない: $path" "$(code "$STAGING_DOMAIN" "$path")" 403; done
+staging="$STAGING_DOMAIN"
+headers() { get "$staging" "$@" -o /dev/null -D - | tr -d '\r'; }
+for path in / /assets/a.js /staging/session; do
+  expect "ステージング: 合言葉なしでは見せない: $path" "$(headers "$path")" "HTTP/* 401*WWW-Authenticate: Basic *"
+done
+expect "ステージング: 断ったときは印を渡さない" "$(headers / | grep -ci '^set-cookie')" 0
+expect "ステージング: 違う合言葉では見せない" "$(code "$staging" / -u u:x)" 401
+expect "ステージング: 合言葉で見える" "$(get "$staging" / -u u:p "${fake[@]}")" "staging-frontend real=\[$gateway\]"
+expect "ステージング: 合言葉で印を渡す" "$(headers / -u u:p | grep -i '^set-cookie')" "Set-Cookie: __Host-gotalk_staging=ok; Path=/; Secure; HttpOnly"
+expect "ステージング: HTTPS だけの決まりも付く" "$(headers / -u u:p | grep -ci '^strict-transport')" 1
+expect "ステージング: 画面を共有の控えに残させない" "$(headers / -u u:p | grep -i '^cache-control')" "Cache-Control: private, no-cache"
+expect "ステージング: POST でも確かめる" "$(code "$staging" / -d x)" 401
+expect "ステージング: 印だけで見える" "$(code "$staging" / -H 'Cookie: __Host-gotalk_staging=ok')" 200
+expect "ステージング: 確かめの道は外から開けない" "$(code "$staging" /_staging_session -u u:p)" 404
+expect "ステージング: /api/ は印を付けたまま Backend に渡す" \
+  "$(get "$staging" /api/translate -H 'Cookie: __Host-gotalk_staging=ok' "${fake[@]}")" "staging-backend real=\[$gateway\] cookie=\[__Host-gotalk_staging=ok\] uri=\[/api/translate\]"
+expect "ステージング: /health は外に出さない" "$(code "$staging" /health)" 401
+expect "ステージング: 3 MiB を超えると nginx が断る" "$(code "$staging" /api/interpret --data-binary "@$work/3m1")" 413
 expect "知らない名前は切る" "$(code other.example.com /; :)" 000
 plain() { curl -s --noproxy "$ip" -m 10 -H "Host: $1" "http://$ip$2" "${@:3}"; }
 expect "HTTP は HTTPS に送る" "$(plain "$app" '/a?b' -o /dev/null -w '%{http_code} %{redirect_url}')" "301 https://$app/a?b"

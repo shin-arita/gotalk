@@ -54,6 +54,7 @@ go test ./...
 - 文字起こしで判定した言語と `speaker` から翻訳元を決められること（中国語の2つの組、判定なし、混ざった言語を含む。`TestResolveSpokenLanguage`）
 - `callTranscribe` が送る項目と、非 200、invalid JSON、transport error を扱うこと（`TestCallTranscribe_*`）
 - 読み上げが、手元の偽の WebSocket サーバーを相手に、成功、エラー、途中の切断、deadline、中断を扱うこと（`backend/tts_test.go`）
+- ステージングの合言葉と期限付きの印：偽物・期限切れ・別の合言葉の印では OpenAI を呼ばないこと、本番では求めないこと（`backend/staging_test.go`）
 - 1回の最大の費用と使用量からの費用、残りが1回分のときに同時の4つのうち1つだけが通ること、月末の前 10 分は両方の月に数えること（`backend/cost_test.go`、`backend/ratelimit_test.go`）
 - 回数の制限（全体の流量、同時の処理数、1日の枠の保存と日付の切り替え、壊れたファイル、IP ごとの制限）が働くこと（`backend/ratelimit_test.go`）
 - `callOpenAI` が transport error、非 200、invalid JSON、空 output、空 content、正常系を扱うこと

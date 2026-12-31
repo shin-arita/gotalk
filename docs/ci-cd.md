@@ -180,7 +180,7 @@ ssh <サーバー> bash -s accept production < deploy/cd/server-deploy.sh   # �
 
 ## 4. ステージング
 
-ステージングは、本番と同じ VPS で、本番と並べて動かします。Frontend の音声に関わる変更を、本番に出す前に iPhone で確かめるための環境です。ホスト名は `staging.gotalk.chiemaru.com` です。反映の流れは 3 章と同じで、`docker-compose.staging.yml`（`mem_limit`）を重ねて起動します。
+ステージングは、本番と同じ VPS で、本番と並べて動かします。Frontend の音声に関わる変更を、本番に出す前に iPhone で確かめるための環境です。合言葉がないと、画面も `/api/` も使えません（[server-setup.md の「5. ステージングの合言葉」](server-setup.md#5-ステージングの合言葉)）。反映の流れは 3 章と同じで、`docker-compose.staging.yml`（`mem_limit` と合言葉）を重ねて起動します。
 
 出せるのは `main` にあるコミットだけです。PR のコミットは出せません。
 
