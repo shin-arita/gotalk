@@ -626,6 +626,11 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 	// Determine if protection path applies
 	jaInCandidates := lang0.ID == "ja" || lang1.ID == "ja"
 	hasJaChars := hasJapaneseChars(req.Text)
+	if lang0.ID == "zh-CN" || lang0.ID == "zh-TW" || lang1.ID == "zh-CN" || lang1.ID == "zh-TW" {
+		// Han characters alone may be Chinese, so only kana tells Japanese from it.
+		// Without kana, OpenAI determines the language on the normal path.
+		hasJaChars = hasKana(req.Text)
+	}
 	useProtection := (jaInCandidates && hasJaChars) || (!jaInCandidates && hasIntroPatterns(req.Text))
 
 	var srcLang, tgtLang LangInfo
