@@ -63,8 +63,9 @@ flowchart LR
     CI --> Review[Codex Review]
     Review --> Main[Merge to main]
     Main --> CIMain[GitHub Actions CI<br/>push to main]
-    CIMain -->|success| CD[GitHub Actions CD]
-    CD --> Approval[production Environment<br/>Required reviewers 設定時は承認待ち]
+    CIMain -.->|手動で起動| STG[CD staging]
+    STG -.->|確かめてから手動で起動| CD[GitHub Actions CD]
+    CD --> Approval[production Environment<br/>許可]
     Approval -->|SSH deploy| VPS[VPS]
     VPS --> Docker[Docker Compose]
   end
@@ -117,13 +118,11 @@ flowchart LR
 
 - Pull Request Workflow による main 取り込み前の確認
 - Branch Protection による main ブランチ保護
-- GitHub Actions CD による、main push の CI 成功を条件にしたデプロイ workflow
+- 手動の起動だけで始まるデプロイ workflow。ステージングで確かめたものと同じものだけを本番に出す
 - `production` Environment を使った Production Approval Gate（GitHub 側で Required reviewers が設定されている場合）
 - GitHub Actions から SSH で VPS に接続し、Docker Compose で更新
 
-CD は、`main` への push で起動した CI が成功した場合だけ起動し（`workflow_run`）、その CI が検証したコミットを VPS に deploy します。CI が失敗した場合は deploy しません。deploy は `concurrency` で同時に実行されないようにし、VPS ではすでに反映されているコミットより古いコミットへは戻しません。deploy 時は `docker compose build --pull` で base image を pull してから build します。CD の deploy job は `production` Environment を指定しているため、GitHub 側で Required reviewers が設定されている場合は、承認されるまで VPS への deploy は実行されません。手動で再 deploy する場合は、CD の run の Re-run か `workflow_dispatch` を使います（詳細は [docs/ci-cd.md](docs/ci-cd.md)）。
-
-同じ VPS のステージング（`staging.gotalk.chiemaru.com`）には、`.github/workflows/cd-staging.yml` を `main` から手動で起動して deploy します。本番とステージングの deploy は、共通の `concurrency` の group で直列にしています（詳細は [docs/ci-cd.md の「4. ステージング」](docs/ci-cd.md#4-ステージング)）。
+`main` への merge や CI の成功では、何も反映しません。`main` のコミットを手動でステージングに出し、確かめた後に、同じものを本番に出します。反映の直前に照合し、反映の後に画面と `/health` を確かめ、だめなら公開を止めて知らせます（詳細は [docs/ci-cd.md の「3. CD」](docs/ci-cd.md#3-cd)）。
 
 ## インフラ / 運用
 

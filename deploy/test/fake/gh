@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# テスト用の gh の代わり
+arg() { local want="$1"; shift; while [ $# -gt 0 ]; do [ "$1" != "$want" ] || { echo "$2"; return; }; shift; done; }
+case "$*" in
+  *"/compare/"*) cat "$FAKE/compare" ;;
+  *"/workflows/ci.yml/runs"*) cat "$FAKE/ci" ;;
+  *"/actions/runs/"*) cat "$FAKE/run.json" ;;
+  "run download"*) cp "$FAKE/bundle.tar" "$(arg --dir "$@")/bundle.tar" ;;
+  *) echo "fake gh: $*" >&2; exit 2 ;;
+esac

@@ -1,120 +1,119 @@
 name: CD
+run-name: "CD ${{ inputs.sha }} (staging run ${{ inputs.staging_run_id }})"
 
 on:
-  # head_branch が main の CI の完了で起動する（fork の main branch から出された PR の CI も含む）。
-  # push to main の CI が成功した場合以外は、resolve job の if で除外する
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
-  # 手動での再 deploy。sha を省略した場合は main の先頭を deploy する
+  # 手動でだけ起動する。main へのマージや CI の成功では、何も反映しない
   workflow_dispatch:
     inputs:
       sha:
-        description: "deploy するコミット（40 桁の SHA。省略時は main の先頭）。push to main の CI が成功したコミットだけを deploy できる"
-        required: false
-        default: ""
+        description: "本番に出すコミット（40 桁の SHA）。ステージングで確かめたもの"
+        required: true
+      staging_run_id:
+        description: "そのコミットを確かめた CD (staging) の run の番号（URL の /actions/runs/ の後の数字）"
+        required: true
+      rollback:
+        description: "公開中の版より前の版に戻す"
+        type: boolean
+        default: false
 
-permissions:
-  contents: read
-  actions: read
+permissions: {}
 
 jobs:
   resolve:
-    name: Resolve commit to deploy
+    name: Resolve release to deploy
     runs-on: ubuntu-latest
-    # workflow_run は、main への push で起動した CI が成功した場合だけ進める
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main')
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      sha: ${{ steps.resolve.outputs.sha }}
+      bundle_sha256: ${{ steps.resolve.outputs.bundle_sha256 }}
     steps:
-      - name: Resolve and verify commit
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify commit and staging run
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
-          INPUT_SHA: ${{ inputs.sha }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" = "workflow_run" ]; then
-            sha="$RUN_SHA"
-          elif [ -n "$INPUT_SHA" ]; then
-            sha="$INPUT_SHA"
-          else
-            sha=$(gh api "repos/$REPO/commits/main" --jq .sha)
-          fi
-          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "::error::Invalid commit SHA: $sha"
-            exit 1
-          fi
-          # main に含まれるコミットであること
-          status=$(gh api "repos/$REPO/compare/$sha...main" --jq .status)
-          if [ "$status" != "identical" ] && [ "$status" != "ahead" ]; then
-            echo "::error::Commit $sha is not on main (compare status: $status)"
-            exit 1
-          fi
-          # push to main で起動した CI が、このコミットで成功していること
-          success=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&branch=main&status=success" --jq .total_count)
-          if [ "$success" -lt 1 ]; then
-            echo "::error::No successful CI run (push to main) found for $sha"
-            exit 1
-          fi
-          echo "Deploy target: $sha"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          REF: ${{ github.ref }}
+          SHA: ${{ inputs.sha }}
+          STAGING_RUN_ID: ${{ inputs.staging_run_id }}
+        run: bash deploy/cd/resolve.sh production "$SHA" "$STAGING_RUN_ID" release
 
   deploy:
-    name: Deploy to VPS
+    name: Deploy to production
     needs: resolve
     runs-on: ubuntu-latest
+    # 有田さんの許可を待つ。本番の鍵は、この Environment の secrets にだけ置く
     environment: production
-    # この job は GitHub の API を使わないので、GITHUB_TOKEN に権限を与えない
-    permissions: {}
-    # resolve を通った run だけが競合するよう、concurrency は deploy job に置く。
-    # ステージング（cd-staging.yml）と同じ group にして、同じ VPS への deploy を直列にする。
-    # queue: max で待機中の run を置き換えず、順に処理する。実行中の deploy は止めない
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 45
+    # ステージング（cd-staging.yml）と同じ group にして、同じ VPS への反映を1つずつにする
     concurrency:
       group: gotalk-vps-deploy
       queue: max
       cancel-in-progress: false
-
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      result: ${{ steps.stop.outputs.result || steps.deploy.outputs.result }}
+      previous: ${{ steps.stop.outputs.previous || steps.deploy.outputs.previous }}
+    env:
+      SSH_HOST: ${{ secrets.PRODUCTION_SSH_HOST }}
+      SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+      SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
     steps:
-      - name: Deploy via SSH
-        # VPS の SSH 秘密鍵を扱うため、action はコミットの SHA で固定する（v1.2.2）
-        uses: appleboy/ssh-action@2ead5e36573f08b82fbfce1504f1a4b05a647c6f # v1.2.2
-        env:
-          TARGET_SHA: ${{ needs.resolve.outputs.sha }}
+      - name: Record start
+        id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
         with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          # envs には変数名をカンマ区切りで書く（README の例と drone-ssh の実装による。key=value 形式では渡らない）
-          envs: TARGET_SHA
-          # flock の最大 10 分の待ちと、build と起動の合計に余裕を持たせる
-          command_timeout: 30m
-          script: |
-            set -e
-            cd ~/gotalk
-            if ! printf '%s' "$TARGET_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
-              echo "Invalid TARGET_SHA: $TARGET_SHA"
-              exit 1
-            fi
-            git fetch origin main
-            # 新しいコミットが反映済みの場合に、古いコミットへ戻さない
-            if ! git merge-base --is-ancestor HEAD "$TARGET_SHA"; then
-              echo "Current HEAD $(git rev-parse HEAD) is not an ancestor of $TARGET_SHA; refusing to deploy"
-              exit 1
-            fi
-            git merge --ff-only "$TARGET_SHA"
-            if [ "$(git rev-parse HEAD)" != "$TARGET_SHA" ]; then
-              echo "HEAD $(git rev-parse HEAD) does not match $TARGET_SHA"
-              exit 1
-            fi
-            # 同じ VPS のステージングの deploy と重ならないようにする（10 分待っても取れなければ失敗）
-            flock -w 600 ~/.gotalk-deploy.lock sh -c 'docker compose --parallel 1 build --pull && docker compose up -d'
-            docker compose ps
+          persist-credentials: false
+      # 許可の後にもう一度取り、許可の前に確かめたものと同じかを照合する
+      - name: Fetch approved bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ inputs.sha }}
+          STAGING_RUN_ID: ${{ inputs.staging_run_id }}
+          BUNDLE_SHA256: ${{ needs.resolve.outputs.bundle_sha256 }}
+        run: bash deploy/cd/fetch-bundle.sh "$STAGING_RUN_ID" "$SHA" release "$BUNDLE_SHA256"
+      - name: Deploy
+        id: deploy
+        env:
+          SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          SHA: ${{ inputs.sha }}
+          BUNDLE_SHA256: ${{ needs.resolve.outputs.bundle_sha256 }}
+          ROLLBACK: ${{ inputs.rollback }}
+        run: bash deploy/cd/send.sh deploy production release/bundle.tar "$BUNDLE_SHA256" "$SHA" "$ROLLBACK"
+      # 接続が切れたときなどに、確かめの済んでいない版を残さない
+      - name: Stop unverified version
+        id: stop
+        if: always() && steps.deploy.outcome != 'success' && steps.deploy.outcome != 'skipped'
+        env:
+          SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+        run: bash deploy/cd/send.sh stop-unverified production
+
+  report:
+    name: Report failure
+    needs: deploy
+    if: always() && needs.deploy.outputs.started == 'true' && needs.deploy.result != 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Open issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ inputs.sha }}
+          RESULT: ${{ needs.deploy.outputs.result }}
+          PREVIOUS: ${{ needs.deploy.outputs.previous }}
+        run: bash deploy/cd/report-failure.sh

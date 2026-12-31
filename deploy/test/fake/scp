@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# テスト用の scp の代わり
+files=()
+while [ $# -gt 1 ]; do
+  case "$1" in -i | -o) shift 2 ;; -q) shift ;; *) files+=("$1"); shift ;; esac
+done
+cp "${files[@]}" "${1#*:}"

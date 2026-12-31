@@ -2,31 +2,22 @@
 
 ## 1. 概要
 
-GoTalk は VPS 上で Docker Compose により `frontend` と `backend` を起動します。GitHub Actions の CD workflow は、`main` への push で起動した CI が成功した場合に起動し、SSH で VPS に接続して repository を CI が検証したコミットに更新します。CD の deploy job は `production` Environment を指定しているため、GitHub 側で Required reviewers が設定されている場合は、承認されるまで deploy は実行されません。
+GoTalk は VPS 上で Docker Compose により `frontend` と `backend` を起動します。反映は GitHub Actions の CD workflow を手動で起動して行います（[ci-cd.md の「3. CD」](ci-cd.md#3-cd)）。
 
 Backend は OpenAI API キーをサーバー側で扱い、OpenAI Audio Transcriptions API、OpenAI Responses API、OpenAI Audio Speech API へ outbound 接続します。Frontend は Backend の `/api` にリクエストし、Backend が文字起こし、翻訳、バックトランスレーション、TTS を実行します。
 
 ## 2. サーバー構成
 
-本番 VPS では repository を `~/gotalk` に配置する前提です。CD workflow は VPS 上で `cd ~/gotalk` を実行します。
-
-```text
-~/gotalk
-├── backend/
-├── frontend/
-├── docker-compose.yml
-├── docker-compose.staging.yml   # ステージングだけで使う override。本番では使わない
-└── .env
-```
+VPS には repository の clone を置きません。反映に使うフォルダは [ci-cd.md の「サーバーのフォルダ」](ci-cd.md#サーバーのフォルダ) を参照してください。
 
 Docker Compose の主な service は次のとおりです。
 
 | Service | Container | Port | 役割 |
 | --- | --- | --- | --- |
-| `frontend` | `gotalk-frontend` | `127.0.0.1:5173:5173` | Vite dev server |
-| `backend` | `gotalk-backend` | `127.0.0.1:8080:8080` | Go API server |
+| `frontend` | `gotalk-production-frontend` | `127.0.0.1:5173:5173` | Vite dev server |
+| `backend` | `gotalk-production-backend` | `127.0.0.1:8080:8080` | Go API server |
 
-コンテナの名前とポートは、`docker-compose.yml` では `CONTAINER_PREFIX`、`FRONTEND_PORT`、`BACKEND_PORT` の変数になっています。本番の `.env` にはこれらを書かないため、上の表の既定の値になります（[docker.md の「3.1 コンテナの名前、ポート、自動起動」](docker.md#31-コンテナの名前ポート自動起動) を参照）。
+コンテナの名前とポートは、`docker-compose.yml` では `CONTAINER_PREFIX`、`FRONTEND_PORT`、`BACKEND_PORT` の変数になっています。上の表は本番の値で、CD が渡します（[docker.md の「3.1 コンテナの名前、ポート、自動起動」](docker.md#31-コンテナの名前ポート自動起動) を参照）。
 
 `frontend` と `backend` には `restart: unless-stopped` を設定しています。VPS の再起動の後に Docker が起動すると、`frontend` と `backend` も自動で起動します。`docker compose stop` などで止めたコンテナは自動では起動しません。
 
@@ -51,8 +42,8 @@ nginx の転送先は `127.0.0.1` で、Docker Compose の `ports` も `127.0.0.
 flowchart LR
   User[User Browser] -->|HTTPS / domain| Nginx[nginx<br/>HTTPS 終端]
   Internet[Internet] -.->|:5173 / :8080 直接は届かない<br/>Docker Engine 28.3.3 以上が前提| VPSHost[VPS の外向きアドレス]
-  Nginx -->|/ → http://127.0.0.1:5173| Frontend[frontend<br/>gotalk-frontend<br/>127.0.0.1:5173]
-  Nginx -->|/api/ → http://127.0.0.1:8080/api/| Backend[backend<br/>gotalk-backend<br/>127.0.0.1:8080]
+  Nginx -->|/ → http://127.0.0.1:5173| Frontend[frontend<br/>gotalk-production-frontend<br/>127.0.0.1:5173]
+  Nginx -->|/api/ → http://127.0.0.1:8080/api/| Backend[backend<br/>gotalk-production-backend<br/>127.0.0.1:8080]
   Frontend -->|/api proxy<br/>http://backend:8080| Backend
   Backend -->|HTTPS| OpenAI[OpenAI API<br/>Responses API / Audio Transcriptions API / Audio Speech API]
 
@@ -110,56 +101,9 @@ Docker のドキュメント（Packet filtering and firewalls の「Docker and u
 
 ## 4. デプロイ構成
 
-CD は `.github/workflows/cd.yml` で定義されています。
+本番もステージングも、手動で起動した CD だけが反映します。イメージは GitHub Actions で build し、VPS では build しません。流れ、サーバーのフォルダ、鍵の置き場所は [ci-cd.md の「3. CD」](ci-cd.md#3-cd) を参照してください。
 
-| 項目 | 内容 |
-| --- | --- |
-| Trigger | `workflow_run`（`CI` の完了、`main`。CI が成功した場合だけ deploy）、`workflow_dispatch`（手動） |
-| GitHub Environment | `production` |
-| concurrency | `deploy` job に group `gotalk-vps-deploy`、`queue: max`（ステージングの deploy と共通。同じ VPS への deploy を同時に実行せず、待機中のものを置き換えない） |
-| 接続方式 | SSH |
-| GitHub Action | `appleboy/ssh-action` v1.2.2（コミットの SHA `2ead5e36573f08b82fbfce1504f1a4b05a647c6f` で固定） |
-| Deploy target | VPS |
-
-CD workflow は次の GitHub Secrets を使います。
-
-| Secret | 用途 |
-| --- | --- |
-| `VPS_HOST` | VPS host |
-| `VPS_USER` | SSH user |
-| `VPS_SSH_KEY` | SSH private key |
-
-VPS 上で実行される deploy script です。`TARGET_SHA` には CI が検証したコミットが入り、`appleboy/ssh-action` の `envs` で環境変数として渡されます。
-
-```bash
-# TARGET_SHA は appleboy/ssh-action の envs で環境変数として渡される
-set -e
-cd ~/gotalk
-if ! printf '%s' "$TARGET_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
-  echo "Invalid TARGET_SHA: $TARGET_SHA"
-  exit 1
-fi
-git fetch origin main
-if ! git merge-base --is-ancestor HEAD "$TARGET_SHA"; then
-  echo "Current HEAD $(git rev-parse HEAD) is not an ancestor of $TARGET_SHA; refusing to deploy"
-  exit 1
-fi
-git merge --ff-only "$TARGET_SHA"
-if [ "$(git rev-parse HEAD)" != "$TARGET_SHA" ]; then
-  echo "HEAD $(git rev-parse HEAD) does not match $TARGET_SHA"
-  exit 1
-fi
-flock -w 600 ~/.gotalk-deploy.lock sh -c 'docker compose --parallel 1 build --pull && docker compose up -d'
-docker compose ps
-```
-
-`git fetch origin main` の後、VPS の現在のコミットが `TARGET_SHA` の祖先であることを確認し、`git merge --ff-only` で `TARGET_SHA` まで fast-forward します。`origin/main` がさらに進んでいても、CI が検証していないコミットは反映しません。新しいコミットがすでに反映されている場合は、古いコミットへ戻さずに失敗します。その後、`flock -w 600 ~/.gotalk-deploy.lock` でロックを取り（ステージングの deploy と同じロックのファイル。10 分待っても取れなければ失敗）、`docker compose --parallel 1 build --pull` で base image を pull してから image を build し、`docker compose up -d` で service を更新します。`--parallel 1` を付けるのは、VPS のメモリが少ない（961Mi。スワップ 2G）ので、Frontend と Backend の build を同時に行わず、1つずつ行ってメモリの使用を抑えるためです。`appleboy/ssh-action` の `command_timeout` は `30m` です。最後に `docker compose ps` で service 状態を表示します。
-
-`docker compose --parallel 1 build --pull` と `docker compose up -d` はサービス名を指定していませんが、`backend-dev` には `profiles: ["dev"]` が付いているため対象にならず、`frontend` と `backend` だけを pull・build・起動します。
-
-手動で再 deploy する場合は、CD の run の Re-run か、CD workflow の `workflow_dispatch`（`main` から実行）を使います。VPS では手作業で `git pull` をしないでください。CI が成功していないコミットまで作業ツリーが進むためです。手作業でコミットを合わせる必要がある場合は、CI が成功したコミットを指定して `git merge --ff-only <SHA>` を実行します。VPS の上で手で build と起動をするときは、deploy と重ならないよう、同じロックのファイルを取る `flock -w 600 ~/.gotalk-deploy.lock sh -c 'docker compose --parallel 1 build --pull && docker compose up -d'` の形で実行します（ステージングの `~/gotalk-staging` でも同じ）。build や pull で失敗した場合は、失敗した CD の run を Re-run すれば build から再実行でき、それまでのコンテナは動き続けます。本番の clone（`~/gotalk`）では、手でファイルを変更しないでください（手で変えたファイルがあると `git merge --ff-only` が止まります）。詳細は [ci-cd.md](ci-cd.md) を参照してください。
-
-同じ VPS では、ステージング（`~/gotalk-staging`、`staging.gotalk.chiemaru.com`、ポート `5174` と `8081`）も動かします。ステージングの構成と deploy（`.github/workflows/cd-staging.yml`）は [ci-cd.md の「4. ステージング」](ci-cd.md#4-ステージング) を参照してください。
+VPS の上で `git pull` や `docker compose build` をしないでください。CD の照合を通らないものが本番で動きます。
 
 ## 5. 環境変数
 

@@ -1,0 +1,15 @@
+# CD が使う override。サーバーでは build せず、ステージングで確かめたイメージだけを起動する。
+# FRONTEND_IMAGE と BACKEND_IMAGE は deploy/cd/server-deploy.sh が渡す
+services:
+  frontend:
+    image: ${FRONTEND_IMAGE:?}
+    pull_policy: never
+    build: !reset null
+    volumes: !reset []
+    # 確かめが済むまでは、サーバーが再起動しても上がらない。済んだら server-deploy.sh が unless-stopped にする
+    restart: "no"
+  backend:
+    image: ${BACKEND_IMAGE:?}
+    pull_policy: never
+    build: !reset null
+    restart: "no"
