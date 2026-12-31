@@ -1,0 +1,12 @@
+# setup.sh に渡す設定の見本。写しをサーバーの上だけに作り、リポジトリには入れない
+# 書いてよいのは公開鍵だけ。秘密鍵・合言葉・OpenAI のキーは書かない
+PRODUCTION_DOMAIN=app.example.com
+STAGING_DOMAIN=staging.example.com
+
+# 人が入るための利用者（サーバーに最初からいて、sudo が使えるもの）
+ADMIN_USER=ubuntu
+
+# 3つとも、初期化の後に新しく作った別々の鍵にする
+ADMIN_PUBLIC_KEY=
+PRODUCTION_PUBLIC_KEY=
+STAGING_PUBLIC_KEY=

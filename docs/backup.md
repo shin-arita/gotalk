@@ -1,128 +1,25 @@
-# Backup
+# バックアップ
 
-## 1. 概要
+GoTalk は利用者のデータを持ちません。サーバーの控えは取らず、壊れたときは空の状態から組み立てます。
 
-GoTalk のバックアップ方針は、GitHub Repository をソースコードとドキュメントの正本とし、VPS 固有の設定と運用データをバックアップする構成です。
+## 1. 控えを取らない理由
 
-VPS 側のバックアップは毎日実行し、VPS ローカルに 14 世代保持します。バックアップは Google Drive の `gotalk-backup` にも退避します。
+サーバーに置くものは、どれもリポジトリから作るか、新しく作り直せます。
 
-## 2. バックアップ対象
-
-### GitHub Repository
-
-次のものは GitHub Repository を正本として扱います。
-
-| 対象 | 保管場所 | 備考 |
-| --- | --- | --- |
-| ソースコード | GitHub Repository | `backend/`、`frontend/` |
-| Docker Compose | GitHub Repository | `docker-compose.yml` |
-| Dockerfile | GitHub Repository | `backend/Dockerfile`、`backend/Dockerfile.dev`、`frontend/Dockerfile` |
-| GitHub Actions | GitHub Repository | `.github/workflows/**` |
-| ドキュメント | GitHub Repository | `docs/**`、`README.md` |
-
-GitHub で復元できるものは、VPS バックアップ対象には含めません。
-
-### VPS
-
-現在の VPS バックアップ対象は次のとおりです。
-
-| 対象 | 用途 |
+| もの | 戻し方 |
 | --- | --- |
-| `/etc/nginx` | 公開 endpoint、domain、HTTPS 終端に関係する nginx 設定 |
-| `/etc/letsencrypt` | HTTPS 証明書関連 |
-| `/home/ubuntu/gotalk/.env` | GoTalk の本番環境変数 |
-| `/home/ubuntu/uptime-kuma/data` | Uptime Kuma の運用データ |
+| アプリ、Compose、nginx の設定、組み立てのスクリプト、文書 | リポジトリ |
+| HTTPS の証明書 | 新しく取る |
+| OpenAI のキー、SSH の鍵、ステージングの合言葉 | 新しく作り、前のものは取り消す |
+| 見張り（Uptime Kuma）の設定 | 画面で登録し直す（見る先は、公開している画面だけ） |
+| 1日の枠の使用量 | 戻さない。0 から数え直す |
 
-`.env` には `OPENAI_API_KEY` などの秘密情報が含まれるため Git 管理せず、VPS バックアップ対象として扱います。
+控えには鍵と証明書が入るので、置き場所が増えるほど漏れる口が増えます。また、控えから丸ごと戻すと、信用できないものまで一緒に戻すおそれがあります。以前の、Google Drive への毎日の控えと、控えから戻す手順は廃止しました。
 
-## 3. GitHub
+## 2. 壊れたときの戻し方
 
-GitHub Repository は GoTalk のソースコード、Docker 構成、CI/CD 設定、ドキュメントの正本です。
+1. 原因が分からないときや、侵入が疑われるときは、先に公開を止め、鍵を取り消す
+2. サーバーを初期化し、[server-setup.md](server-setup.md) の手順で空の状態から組み立てる
+3. CD で、確かめ済みのコミットをステージング、本番の順に反映する（[ci-cd.md の「3. CD」](ci-cd.md#3-cd)）
 
-運用上の位置付け:
-
-- `main` branch が CD workflow の deploy 元になる
-- feature branch で変更し、Pull Request で CI と review を通す
-- 反映は、手動で起動した CD だけが行う（[ci-cd.md の「3. CD」](ci-cd.md#3-cd)）
-
-## 4. VPS
-
-VPS には repository の clone を置きません。反映に使うフォルダは [ci-cd.md の「サーバーのフォルダ」](ci-cd.md#サーバーのフォルダ) を参照してください。
-
-VPS ローカルのバックアップ保存先:
-
-```text
-/home/ubuntu/backup/backups
-```
-
-Google Drive 側の退避先:
-
-```text
-gotalk-backup
-```
-
-バックアップ・復旧用 script:
-
-```text
-/home/ubuntu/backup/backup.sh
-/home/ubuntu/backup/restore.sh
-```
-
-cron:
-
-```cron
-0 3 * * * /home/ubuntu/backup/backup.sh >> /home/ubuntu/backup/backup.log 2>&1
-30 3 * * * /usr/bin/rclone copy /home/ubuntu/backup/backups gdrive:gotalk-backup >> /home/ubuntu/backup/rclone.log 2>&1
-```
-
-## 5. 復旧手順
-
-復旧時の概要は次のとおりです。
-
-1. 新しい VPS を用意する
-2. （なし。clone は置かない）
-3. Google Drive の `gotalk-backup` から対象世代のバックアップを取得する
-4. `/home/ubuntu/backup/restore.sh YYYYMMDD` を実行する
-5. `sudo nginx -t` で nginx 設定を確認する
-6. `sudo systemctl reload nginx` を実行する
-7. `/home/ubuntu/uptime-kuma` で `docker compose restart` を実行する
-8. CD で反映する（[ci-cd.md の「3. CD」](ci-cd.md#3-cd)）
-9. `docker compose ps` と Backend health check を確認する
-
-Backend health check（VPS 上で実行します）:
-
-```bash
-curl http://localhost:8080/health
-```
-
-`backend` の `ports` は VPS の `127.0.0.1` だけに公開しているため、この確認は VPS 上で実行します。VPS の外から `http://<VPS のアドレス>:8080/health` には届きません（前提は [infrastructure.md の「ポートの公開範囲の前提」](infrastructure.md#ポートの公開範囲の前提) を参照）。外からの確認は、HTTPS の nginx 経由（`https://<ドメイン>/api/...`）で行います。
-
-期待 response:
-
-```json
-{"status":"ok"}
-```
-
-## 6. バックアップ対象外
-
-現在の VPS バックアップ対象外は次のとおりです。
-
-| 対象外 | 理由 |
-| --- | --- |
-| ソースコード | GitHub Repository から復元する |
-| README | GitHub Repository から復元する |
-| docs | GitHub Repository から復元する |
-| Dockerfile | GitHub Repository から復元する |
-| `docker-compose.yml` | GitHub Repository から復元する |
-| GitHub Actions | GitHub Repository から復元する |
-| アプリケーションログ | 現時点では復旧に不要 |
-| nginx access/error log | 現時点では復旧に不要 |
-| Docker log | 現時点では復旧に不要 |
-
-実バックアップファイルと `rclone.conf` は Git 管理しません。`rclone.conf` には Google Drive 認証情報が含まれます。
-
-## 7. 関連ドキュメント
-
-- [development.md](development.md)
-- [infrastructure.md](infrastructure.md)
-- [ci-cd.md](ci-cd.md)
+前のサーバーの設定、`.env`、証明書、鍵は写しません。

@@ -407,7 +407,7 @@ ffmpeg -nostdin -hide_banner -loglevel error
 実装は `backend/ratelimit.go` です。上の設計から変えたところと、設計で「実装で決める」としたところを書きます。
 
 - **実装したもの**：5.5（日次の枠）、5.6 の全体の流量と同時の処理数、5.7 の応答と表示、5.8 のログ、5.12 の設定、6 章の Backend の部分（IP ごとの制限。既定は無効）
-- **まだのもの**：5.2（`ffmpeg` で音声を 60 秒以下にそろえる処理と、録音の 60 秒での自動停止）、6 章の nginx の設定。5.2 がないため、1 MiB に収まる長い音声は、日次の枠の 6 を超える費用になりうる。金額の最終の上限は OpenAI の Project のハードリミットで守る
+- **まだのもの**：5.2（`ffmpeg` で音声を 60 秒以下にそろえる処理と、録音の 60 秒での自動停止）、6 章の IP ごとの制限を有効にすること（nginx の設定は `deploy/server/nginx/` に用意した）。5.2 がないため、1 MiB に収まる長い音声は、日次の枠の 6 を超える費用になりうる。金額の最終の上限は OpenAI の Project のハードリミットで守る
 - **モデルの変更**：9 章の移行を済ませた。翻訳は `gpt-6-luna`、文字起こしは `gpt-transcribe`、読み上げは `gpt-realtime-2.1-mini`。文字起こしは言語の判定を兼ねて1回になったので、`/api/interpret` の呼び出しは最大5回
 - **対象**：設計の後にできた `/api/photo` も、ほかの3つと同じ制限の対象にした
 
@@ -420,4 +420,4 @@ ffmpeg -nostdin -hide_banner -loglevel error
 
 - 重みは公開の単価からの計算で、言語ごとの実測はしていない
 - 日次の枠のファイルに保存できなかった場合は、OpenAI を呼んでいないので、メモリの使用量も元に戻す
-- IP ごとの制限を有効にする手順：VPS の nginx の `location /api/` に `proxy_set_header X-Real-IP $remote_addr;` を加える → `.env` に `TRUSTED_PROXY_CIDRS`（Backend から見える nginx の接続元）と `TRUST_PROXY_IP_HEADER=true` を書く → `backend` を作り直す。先に `true` にすると、API はすべて 403 になる
+- IP ごとの制限を有効にする手順：nginx が `X-Real-IP` を付け直す設定は `deploy/server/nginx/https.conf` にある → `.env` に `TRUSTED_PROXY_CIDRS`（Backend から見える nginx の接続元。[server-setup.md](server-setup.md) で組み立てたサーバーでは Docker のネットワークの `172.16.0.0/12`）と `TRUST_PROXY_IP_HEADER=true` を書く → `backend` を作り直す。先に `true` にすると、API はすべて 403 になる

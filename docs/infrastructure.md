@@ -27,14 +27,16 @@ Docker Compose の主な service は次のとおりです。
 
 ## 3. ネットワーク構成
 
-公開環境では HTTPS で GoTalk にアクセスできる状態です。ドメインと HTTPS の終端設定は repository の `docker-compose.yml` には含まれていません。HTTPS は VPS 上の nginx が終端します。nginx の設定はリポジトリの外（VPS の `/etc/nginx`）にあり、運用上の関連設定はバックアップ対象として `/etc/nginx` と `/etc/letsencrypt` に含まれます。
+公開環境では HTTPS で GoTalk にアクセスできる状態です。ドメインと HTTPS の終端設定は repository の `docker-compose.yml` には含まれていません。HTTPS は VPS 上の nginx が終端します。nginx の設定は `deploy/server/nginx/` にあり、組み立てのときに VPS の `/etc/nginx` に置きます（[server-setup.md](server-setup.md)）。
 
-VPS の nginx の設定で確認している転送先は次のとおりです。
+本番の転送先は次のとおりです。
 
 | nginx の location | 転送先 |
 | --- | --- |
 | `/` | `http://127.0.0.1:5173`（`frontend`） |
-| `/api/` | `http://127.0.0.1:8080/api/`（`backend`） |
+| `/api/` | `http://127.0.0.1:8080`（`backend`） |
+
+`X-Real-IP` と `X-Forwarded-For` は、外から来た値を捨て、nginx につないできた相手のアドレスに付け直します。ステージングのドメインは、合言葉と期限付きの印ができるまで 403 を返します。
 
 nginx の転送先は `127.0.0.1` で、Docker Compose の `ports` も `127.0.0.1` だけに公開しています。そのため、外からは HTTPS の nginx 経由でだけ GoTalk に届き、`5173` と `8080` に直接は届かない構成です（下の「ポートの公開範囲の前提」の条件を満たす場合）。
 
@@ -70,16 +72,18 @@ OpenAI の利用料を守るためのレート制限の設計は [rate-limit-des
 | 層 | `/api/interpret` | `/api/translate` | `/api/tts` |
 | --- | --- | --- | --- |
 | Backend の処理の deadline | 55 秒 | 25 秒 | 25 秒 |
-| nginx の `proxy_read_timeout`（設定していないので既定の 60 秒） | 60 秒 | 60 秒 | 60 秒 |
+| nginx の `proxy_read_timeout` | 60 秒 | 60 秒 | 60 秒 |
 | Frontend の timeout | 65 秒 | 30 秒 | 30 秒 |
 
-Backend の deadline を 60 秒より長くする場合は、nginx の `proxy_read_timeout` も合わせて変える必要があります（sudo が必要です）。nginx の `client_max_body_size` は既定の 1m のままなので、`/api/interpret` の body は Backend の上限（1.5 MiB）より先に nginx の 1 MiB で制限されます。これは安全側ですが、仕様と実環境が一致していません。第2段階で、nginx の設定を Backend の上限に合わせます。
+Backend の deadline を 60 秒より長くする場合は、`deploy/server/nginx/https.conf` の `proxy_read_timeout` も合わせて変える必要があります。nginx の `client_max_body_size` は、`/api/interpret` が 3 MiB、ほかの `/api/` が 2 MiB です。Backend の上限（`/api/interpret` は 1.5 MiB、写真は 1 MiB）より大きくして、Backend が先に断るようにしています。
 
 Backend は CORS のヘッダを付けません。本番は nginx、開発環境は Vite の proxy を通るので、ブラウザから見て Frontend と API は同じオリジンです。
 
 Backend は `SIGTERM` を受けると、処理中のリクエストを最大 25 秒待ってから終了します（graceful shutdown）。`docker-compose.yml` の `backend` には、これより長い `stop_grace_period: 30s` を設定しています。
 
 ### ポートの公開範囲の前提
+
+[server-setup.md](server-setup.md) で組み立てたサーバーでは、Docker を root でない形で動かすので、公開したポートの通信も ufw の規則を通ります。`127.0.0.1` の指定と ufw の両方で塞ぎます。以下は、root で動く Docker を使う場合の前提です。
 
 `5173` と `8080` に外から直接届かないことは、次の 2 点を前提にしています。
 
@@ -136,7 +140,7 @@ OPENAI_API_KEY=sk-...
 OPENAI_MODEL=gpt-6-luna
 ```
 
-`.env` はバックアップ対象です。詳細は [backup.md](backup.md) を参照してください。
+`.env` の控えは取りません。入れ方は [server-setup.md の「3. OpenAI のキーを入れる」](server-setup.md#3-openai-のキーを入れる)、作り直しの考え方は [backup.md](backup.md) を参照してください。
 
 ## 6. ログ確認
 
@@ -193,5 +197,6 @@ Backend のログには、利用者の発話の内容を出力しません。障
 - [architecture.md](architecture.md)
 - [docker.md](docker.md)
 - [ci-cd.md](ci-cd.md)
+- [server-setup.md](server-setup.md)
 - [backup.md](backup.md)
 - [rate-limit-design.md](rate-limit-design.md)
