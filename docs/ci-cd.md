@@ -62,7 +62,7 @@ Backend job は `backend` directory で実行されます。
 | --- | --- |
 | runner | `ubuntu-latest` |
 | action | `actions/checkout@v7`、`actions/setup-go@v7` |
-| Go | `setup-go` の `go-version: "1.24"` と `check-latest: true`（1.24 系の最新パッチ） |
+| Go | `setup-go` の `go-version: "1.27"` と `check-latest: true`（1.27 系の最新パッチ） |
 | cache | `backend/go.sum` |
 | gofmt | `gofmt -l .` の結果が空でなければ失敗 |
 | vet | `go vet ./...` |
@@ -73,11 +73,11 @@ Go のバージョンは次のように決まります。
 
 | 対象 | 指定 | 使われる Go |
 | --- | --- | --- |
-| CI | `setup-go` の `go-version: "1.24"` と `check-latest: true` | CI の実行時点での 1.24 系の最新パッチ |
-| 本番の Docker build（CD） | `backend/Dockerfile` の `golang:1.24-alpine` | `deploy/cd/build-bundle.sh` が `docker build --pull` で pull した、build の時点で `golang:1.24-alpine` が指しているパッチ |
-| `backend/go.mod` | `go 1.24.0` | 必要な最低バージョン。CI と Docker のどちらのパッチもこれを満たす |
+| CI | `setup-go` の `go-version: "1.27"` と `check-latest: true` | CI の実行時点での 1.27 系の最新パッチ |
+| 本番の Docker build（CD） | `backend/Dockerfile` の `golang:1.27-alpine` | `deploy/cd/build-bundle.sh` が `docker build --pull` で pull した、build の時点で `golang:1.27-alpine` が指しているパッチ |
+| `backend/go.mod` | `go 1.26.0` | 必要な最低バージョン。CI と Docker のどちらのパッチもこれを満たす |
 
-CI は実行のたびに 1.24 系の最新パッチをセットアップします。反映に使うイメージは、CD (staging) が `docker build --pull` で base image の新しい版を pull してから build します。CI と build の時点が違う場合などは、CI と本番でパッチバージョンが異なることがあります。
+CI は実行のたびに 1.27 系の最新パッチをセットアップします。反映に使うイメージは、CD (staging) が `docker build --pull` で base image の新しい版を pull してから build します。CI と build の時点が違う場合などは、CI と本番でパッチバージョンが異なることがあります。
 
 開発用の `docker compose build` や `docker compose up --build` は `--pull` を付けないため、手元にある base image を使います。
 
@@ -120,7 +120,7 @@ gh api -X POST repos/shin-arita/gotalk/actions/workflows/cd.yml/dispatches \
 
 どれか1つでも違えば、反映せずに CD が失敗します。
 
-frontend のイメージに Node.js が入っている（開発用サーバーで動く）ときは、build で失敗します。出来上がったファイルだけを配るイメージになるまで、ステージングにも出せません。
+frontend のイメージに Node.js が入っている（開発用サーバーで動く）ときは、build で失敗し、ステージングにも出せません。
 
 ### 反映の後に確かめること
 

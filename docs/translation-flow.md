@@ -16,7 +16,7 @@ GoTalk の翻訳処理は、2 つの選択言語の間で会話を成立させ�
 
 確定翻訳では、Frontend は録音音声、タップされた国旗の言語（`myLanguage`、`speaker`）、もう一方の言語（`theirLanguage`）、認識テキストがあれば `transcript` を `/api/interpret` に送信します。Backend は翻訳方向を決定し、必要な場合は固有名詞保護を適用してから OpenAI Responses API で翻訳とバックトランスレーションを実行します。
 
-翻訳結果は Frontend に表示されます。読み上げ時は Backend の `/api/tts` に `ttsText` を送信し、Backend が OpenAI Audio Speech API で生成した `audio/mpeg` を Frontend が `AudioContext` で再生します。同じ文字の2回目からは、`/api/tts` を呼ばずに、取っておいた音声を鳴らします（[8. TTS](#8-tts)）。
+翻訳結果は Frontend に表示されます。読み上げ時は Backend の `/api/tts` に `ttsText` を送信し、Backend が OpenAI Realtime API で生成した `audio/wav` を Frontend が `AudioContext` で再生します。同じ文字の2回目からは、`/api/tts` を呼ばずに、取っておいた音声を鳴らします（[8. TTS](#8-tts)）。
 
 ## 2. 全体フロー
 
@@ -28,7 +28,7 @@ sequenceDiagram
   participant WH as OpenAI Audio Transcriptions API
   participant OA as OpenAI Responses API
   participant TTSAPI as /api/tts
-  participant Speech as OpenAI Audio Speech API
+  participant Speech as OpenAI Realtime API
 
   User->>FE: 国旗をタップして録音開始
   FE->>FE: MediaRecorder で録音、SpeechRecognition で認識
@@ -37,11 +37,9 @@ sequenceDiagram
   alt transcript あり
     IN->>IN: speaker から翻訳方向を決定
   else transcript なし
-    IN->>WH: whisper-1 で言語判定
-    WH-->>IN: 判定言語
-    IN->>IN: 選択言語と照合して翻訳方向を決定
-    IN->>WH: WHISPER_MODEL で文字起こし
-    WH-->>IN: 文字起こし結果
+    IN->>WH: 文字起こし（選択した2言語を添える）
+    WH-->>IN: 文字起こし結果と判定言語
+    IN->>IN: 選択言語と照合して翻訳方向を決定（決められないときは speaker）
   end
   IN->>IN: 固有名詞保護の適用判定
   IN->>OA: 翻訳
@@ -56,8 +54,8 @@ sequenceDiagram
   else 違う、または取っておいた音声がない
     FE->>TTSAPI: text = ttsText
     TTSAPI->>Speech: 音声合成
-    Speech-->>TTSAPI: audio/mpeg
-    TTSAPI-->>FE: audio/mpeg
+    Speech-->>TTSAPI: audio/wav
+    TTSAPI-->>FE: audio/wav
     FE->>FE: decodeAudioData で AudioBuffer にし、{ text, buffer } を取っておく
   end
   FE-->>User: AudioContext で再生
@@ -91,7 +89,7 @@ Frontend の翻訳処理は `frontend/src/pages/InterpreterPage.tsx` に実装�
 
 `processing` 中の翻訳カードには、話者側と相手側の両言語の「翻訳中」と「お待ちください」のメッセージを 1.2 秒ごとに切り替えて表示します。
 
-読み上げは `handleSpeak` が担当します。Frontend は `/api/tts` に `{ text: ttsText }` を送信し、返却された `audio/mpeg` を `AudioContext` で再生します（`<audio>` は使いません。[speech-flow.md](speech-flow.md) の「9. TTS」）。話さずに入力した文や写真の翻訳の読み上げは、マイクを開かずに鳴らすので、iPhone のマナーモードでも鳴るよう、`AudioContext` を作る前に、音の扱いを `play-and-record` と宣言します（`navigator.audioSession` があるときだけ）。読み上げる文字が取っておいた音声の文字と同じときは、`/api/tts` と `decodeAudioData()` を呼ばずに、取っておいた `AudioBuffer` を再生します（[8. TTS](#8-tts)）。
+読み上げは `handleSpeak` が担当します。Frontend は `/api/tts` に `{ text: ttsText }` を送信し、返却された `audio/wav` を `AudioContext` で再生します（`<audio>` は使いません。[speech-flow.md](speech-flow.md) の「9. TTS」）。話さずに入力した文や写真の翻訳の読み上げは、マイクを開かずに鳴らすので、iPhone のマナーモードでも鳴るよう、`AudioContext` を作る前に、音の扱いを `play-and-record` と宣言します（`navigator.audioSession` があるときだけ）。読み上げる文字が取っておいた音声の文字と同じときは、`/api/tts` と `decodeAudioData()` を呼ばずに、取っておいた `AudioBuffer` を再生します（[8. TTS](#8-tts)）。
 
 ## 4. Backend の処理
 
@@ -103,7 +101,7 @@ Frontend の翻訳処理は `frontend/src/pages/InterpreterPage.tsx` に実装�
 
 `transcript` がある場合、Backend は `speaker` が `myLanguage.id` と `theirLanguage.id` のどちらに一致するかで翻訳元と翻訳先を決め、`transcript` を原文として翻訳します。どちらにも一致しない場合は `invalid speaker` を返します。
 
-`transcript` がない場合、Backend は録音音声を `whisper-1` に送って言語を判定し、判定言語を `myLanguage`、`theirLanguage` の順に照合して翻訳元と翻訳先を決めます。どちらにも一致しない場合は `language_mismatch` を返します。その後、`WHISPER_MODEL`（未設定時は `gpt-4o-transcribe`）に翻訳元の言語コードと言語別のプロンプトを付けて音声を送り、文字起こし結果を原文として翻訳します。この経路では `speaker` は使いません。
+`transcript` がない場合、Backend は録音音声を `OPENAI_TRANSCRIBE_MODEL`（未設定時は `gpt-transcribe`）に1回だけ送り、文字と言語を受け取ります。言語を `myLanguage`、`theirLanguage` と照合して翻訳元と翻訳先を決め、どちらにも一致しない場合は `language_mismatch` を返します。言語が返らないときと、両方に一致するとき（`zh-CN` と `zh-TW` の組で `zh` が返ったときなど）は、`speaker` を翻訳元にします。
 
 翻訳方向が決まった後、固有名詞保護の適用条件に合う場合は保護経路で翻訳します。固有名詞保護を使わない場合（この文書では「保護なし経路」と呼びます）は、決めた翻訳方向のまま、翻訳 prompt で翻訳結果のテキストだけを返すよう指示して翻訳し、続けて別 prompt でバックトランスレーションを実行します。保護経路で固有名詞が 1 件も抽出されなかった場合、Kagome tokenizer の初期化・抽出に失敗した場合、入力テキストに `__GT_PROPN_` が含まれる場合、プレースホルダ化したテキストがプレースホルダ検証に通らない場合も、保護なし経路に進みます。`/api/interpret` の保護なし経路は OpenAI に言語を判定させないため、`language_mismatch` は返しません。保護なし経路の `ttsText` は `translatedText` です。
 
@@ -147,7 +145,7 @@ Backend は出力の形と向きを確かめ（[api.md](api.md) の「8. POST /a
 | 経路 | API | 翻訳方向の決め方 |
 | --- | --- | --- |
 | 録音終了後の確定翻訳（`transcript` あり） | `/api/interpret` | `speaker`（タップされた国旗の言語）を翻訳元にする |
-| 録音終了後の確定翻訳（`transcript` なし） | `/api/interpret` | `whisper-1` の判定言語が一致した選択言語を翻訳元にする |
+| 録音終了後の確定翻訳（`transcript` なし） | `/api/interpret` | 文字起こしで判定した言語が一致した選択言語を翻訳元にする。決められないときは `speaker` |
 | 文字の入力と原文の編集を確定したときの翻訳 | `/api/translate` | 保護経路では入力文字種と選択言語から、保護なし経路では OpenAI Responses API が判定した翻訳元から決める |
 | 写真の翻訳 | `/api/photo` | 行ごとに OpenAI Responses API が言語を判定する。`languages[0]` の行は `languages[1]` へ、`languages[1]` の行は `languages[0]` へ、どちらでもない行（`other`）は `languages[0]`（左の国旗の言語）へ訳す |
 
@@ -171,9 +169,9 @@ Backend は条件に合う場合、固有名詞をプレースホルダに置き
 
 `ttsText` は読み上げに使うテキストです。保護なし経路と写真の翻訳では `translatedText` と同じ文字列です（写真の翻訳では、訳を全部まとめて読みます）。固有名詞保護が有効な場合は、翻訳結果のプレースホルダを読み上げ向けに復元した文字列になります。
 
-Frontend は読み上げボタンが押されたときに、読み上げる文字が取っておいた音声の文字と違えば（取っておいた音声がなければ）、`/api/tts` へ `{ text: ttsText }` を送信します。同じなら `/api/tts` を呼びません。Backend の `/api/tts` は `POST` のみ受け付け、`OPENAI_API_KEY`、TTS model、voice を使って OpenAI Audio Speech API を呼び出します。TTS model は `OPENAI_TTS_MODEL`、未設定時は `gpt-4o-mini-tts` です。voice は `OPENAI_TTS_VOICE`、未設定時は `marin` です。
+Frontend は読み上げボタンが押されたときに、読み上げる文字が取っておいた音声の文字と違えば（取っておいた音声がなければ）、`/api/tts` へ `{ text: ttsText }` を送信します。同じなら `/api/tts` を呼びません。Backend の `/api/tts` は `POST` のみ受け付け、`OPENAI_API_KEY`、TTS model、voice を使って OpenAI Realtime API を呼び出します。TTS model は `OPENAI_TTS_MODEL`、未設定時は `gpt-realtime-2.1-mini` です。voice は `OPENAI_TTS_VOICE`、未設定時は `marin` です。
 
-OpenAI Audio Speech API から返った音声は Backend から `audio/mpeg` として Frontend に返されます。Frontend はその音声を `AudioContext` で再生し、再生終了、再生の失敗、`onended` が来ないときの見張りのタイマーで状態を `ready` に戻します。取っておいた音声を再生するときも、同じく `ready` に戻します。
+OpenAI Realtime API から返った音声は Backend から `audio/wav` として Frontend に返されます。Frontend はその音声を `AudioContext` で再生し、再生終了、再生の失敗、`onended` が来ないときの見張りのタイマーで状態を `ready` に戻します。取っておいた音声を再生するときも、同じく `ready` に戻します。
 
 読み上げの音声を取っておく仕組み：Frontend は、デコード済みの `AudioBuffer` と、その元の文字（読み上げる `ttsText`）の組 `{ text, buffer }` を1組だけ持ちます。読み上げる文字が取っておいた組の文字と同じなら、`/api/tts`、`arrayBuffer()`、`decodeAudioData()` を呼ばずに、その `AudioBuffer` を鳴らします。違えば `/api/tts` を呼び、`decodeAudioData()` の後の読み上げの番号の確認を通り、`/api/tts` の時間切れでないときだけ取っておきます（前の組は捨てます。`decodeAudioData()` の途中で時間切れになったときは、その回は鳴らしますが取っておきません）。取っておいた後に鳴らせなかったとき（`resume()` の拒否、`running` でない、`start()` の失敗）や、読み上げを中断したとき（`hidden`、`pagehide`、原文の編集の確定など）も捨てず、画面が外れるときに捨てます。詳しくは [speech-flow.md](speech-flow.md) の「9. TTS」を参照してください。
 
@@ -189,7 +187,7 @@ Frontend は `/api/interpret` と `/api/translate`（文字の入力と原文の
 
 `/api/photo` では、入力検証エラー（JPEG でない、`languages` の不正）、API キー未設定、文字が見つからない（422 `no_text_found`）、文字が多すぎる（422 `photo_too_much_text`）、OpenAI Responses API の失敗と出力の不正（502 `upstream_error`）が JSON エラーとして返されます。Frontend は `no_text_found` と `photo_too_much_text` をそれぞれの文言で、413 を「写真が大きすぎます」「別の写真でお試しください」の2行で表示します。写真を開けない、縮められないときは「写真を開けませんでした」「別の写真でお試しください」の2行です（[ui.md](ui.md) の「8. 写真の翻訳」）。
 
-`/api/tts` では、入力検証エラー、API キー未設定、OpenAI Audio Speech API の失敗が扱われます。OpenAI Audio Speech API の呼び出しに失敗した場合、Backend は `tts failed` を返します。Frontend の読み上げ処理は TTS 失敗時に状態を `ready` に戻します。
+`/api/tts` では、入力検証エラー、API キー未設定、OpenAI Realtime API の失敗が扱われます。OpenAI Realtime API の呼び出しに失敗した場合、Backend は `tts failed` を返します。Frontend の読み上げ処理は TTS 失敗時に状態を `ready` に戻します。
 
 ## 10. 関連ドキュメント
 

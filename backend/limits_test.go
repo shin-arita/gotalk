@@ -488,7 +488,7 @@ func TestResponsesAPI_InputSizeFor500Characters(t *testing.T) {
 
 func TestMaxOpenAICalls(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
-	if maxTranslateRequestCalls != 4 || maxInterpretRequestCalls != 6 || maxTTSRequestCalls != 1 || maxTranslationRetries != 1 {
+	if maxTranslateRequestCalls != 4 || maxInterpretRequestCalls != 5 || maxTTSRequestCalls != 1 || maxTranslationRetries != 1 {
 		t.Fatalf("limits changed: translate=%d interpret=%d tts=%d retries=%d",
 			maxTranslateRequestCalls, maxInterpretRequestCalls, maxTTSRequestCalls, maxTranslationRetries)
 	}
@@ -515,7 +515,7 @@ func TestMaxOpenAICalls(t *testing.T) {
 	})
 
 	t.Run("interpret without transcript worst case", func(t *testing.T) {
-		replies := append([]string{`{"language":"japanese","text":"x"}`, `{"text":"博多駅に行きます"}`}, protectedReplies...)
+		replies := append([]string{`{"languages":[{"code":"ja"}],"text":"博多駅に行きます"}`}, protectedReplies...)
 		m := newRecordingMock(t, replies...)
 		req := buildInterpret(t, []byte("audio"), map[string]string{"myLanguage": jaLang, "theirLanguage": enLang})
 		rec := httptest.NewRecorder()
@@ -538,10 +538,10 @@ func TestMaxOpenAICalls(t *testing.T) {
 	})
 
 	t.Run("tts", func(t *testing.T) {
-		m := newRecordingMock(t, "audio")
+		f := newFakeRealtime(t, speechEvents("hello", []byte{1, 0})...)
 		rec := postJSON(ttsHandler, "/api/tts", `{"text":"hello"}`)
-		if rec.Code != http.StatusOK || len(m.urls) != maxTTSRequestCalls {
-			t.Fatalf("status=%d calls=%d", rec.Code, len(m.urls))
+		if rec.Code != http.StatusOK || len(f.requests()) != maxTTSRequestCalls {
+			t.Fatalf("status=%d calls=%d", rec.Code, len(f.requests()))
 		}
 	})
 
@@ -556,10 +556,10 @@ func TestMaxOpenAICalls(t *testing.T) {
 		if _, err := callOpenAI(ctx, "k", "m", "p"); !errors.Is(err, errCallLimit) {
 			t.Fatalf("err=%v want errCallLimit", err)
 		}
-		if _, _, err := callWhisper(ctx, "k", "whisper-1", []byte("a"), "a.webm", "", ""); !errors.Is(err, errCallLimit) {
+		if _, _, err := callTranscribe(ctx, "k", "gpt-transcribe", []byte("a"), "a.webm", nil, ""); !errors.Is(err, errCallLimit) {
 			t.Fatalf("err=%v want errCallLimit", err)
 		}
-		if _, err := callOpenAITTS(ctx, "k", "m", "v", "t"); !errors.Is(err, errCallLimit) {
+		if _, err := (&openAIRealtimeTTS{apiKey: "k", model: "m", voice: "v"}).synthesize(ctx, "t"); !errors.Is(err, errCallLimit) {
 			t.Fatalf("err=%v want errCallLimit", err)
 		}
 		if len(m.urls) != 2 {
@@ -589,7 +589,7 @@ func TestOpenAIErrors_Conversion(t *testing.T) {
 		{"tts", func() *httptest.ResponseRecorder {
 			return postJSON(ttsHandler, "/api/tts", `{"text":"the SECRET plan"}`)
 		}},
-		{"interpret whisper", func() *httptest.ResponseRecorder {
+		{"interpret transcription", func() *httptest.ResponseRecorder {
 			rec := httptest.NewRecorder()
 			interpretHandler(rec, buildInterpret(t, []byte("audio"), map[string]string{"myLanguage": jaLang, "theirLanguage": enLang}))
 			return rec
@@ -723,7 +723,7 @@ func TestCancellation_StopsFurtherOpenAICalls(t *testing.T) {
 		{"translate protected", openAITextResponse("I go to the station"), func(t *testing.T) *http.Request {
 			return httptest.NewRequest(http.MethodPost, "/api/translate", strings.NewReader(translateBody("博多駅に行きます")))
 		}, translateHandler},
-		{"interpret after language detection", `{"language":"japanese","text":"x"}`, func(t *testing.T) *http.Request {
+		{"interpret after transcription", `{"languages":[{"code":"ja"}],"text":"x"}`, func(t *testing.T) *http.Request {
 			return buildInterpret(t, []byte("audio"), map[string]string{"myLanguage": jaLang, "theirLanguage": enLang})
 		}, interpretHandler},
 		{"interpret transcript", openAITextResponse("x"), func(t *testing.T) *http.Request {
@@ -837,9 +837,6 @@ func TestOpenAIClient(t *testing.T) {
 			t.Error("OpenAI request has no deadline")
 		}
 		deadlines = append(deadlines, time.Until(dl))
-		if r.URL.String() == openAITTSURL {
-			return fakeHTTPResponse(http.StatusOK, "audio"), nil
-		}
 		return fakeHTTPResponse(http.StatusOK, openAITextResponse(`{"sourceLanguage":"en","targetLanguage":"ko","translatedText":"x"}`)), nil
 	})
 	postJSON(translateHandler, "/api/translate", translateBodyLangs("hello", enKo))
@@ -858,7 +855,7 @@ func TestOpenAIClient(t *testing.T) {
 
 func TestNoCORSHeaders(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "")
-	mux := newMux()
+	mux := newMux(testLimiter(t))
 	for _, tc := range []struct {
 		method, path string
 		status       int
@@ -885,7 +882,7 @@ func TestNoCORSHeaders(t *testing.T) {
 }
 
 func TestNewServer(t *testing.T) {
-	srv := newServer(":8080", newMux())
+	srv := newServer(":8080", newMux(testLimiter(t)))
 	if srv.ReadHeaderTimeout != 10*time.Second || srv.ReadTimeout != 30*time.Second ||
 		srv.WriteTimeout != 90*time.Second || srv.IdleTimeout != 60*time.Second || srv.MaxHeaderBytes != 16<<10 {
 		t.Fatalf("server settings: %+v", srv)

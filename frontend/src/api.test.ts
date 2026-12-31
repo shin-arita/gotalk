@@ -27,6 +27,13 @@ describe('apiErrorFromResponse', () => {
     expect(e.reason).toBe('upstream_busy')
   })
 
+  it('uses the messages of the usage limits', async () => {
+    for (const code of ['rate_limited', 'busy']) {
+      expect((await apiErrorFromResponse('/api/translate', res({ error: 'x', code }, true, 429))).messageKey).toBe('upstream_busy')
+    }
+    expect((await apiErrorFromResponse('/api/tts', res({ error: 'x', code: 'daily_limit_reached' }, true, 429))).messageKey).toBe('daily_limit_reached')
+  })
+
   it('uses the photo message keys for the codes of /api/photo', async () => {
     expect((await apiErrorFromResponse('/api/photo', res({ error: 'x', code: 'no_text_found' }, true, 422))).messageKey).toBe('no_text_found')
     expect((await apiErrorFromResponse('/api/photo', res({ error: 'x', code: 'photo_too_much_text' }, true, 422))).messageKey).toBe('photo_too_much_text')

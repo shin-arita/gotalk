@@ -273,17 +273,15 @@ func TestLogging_InterpretDoesNotLogUtterance(t *testing.T) {
 		assertLogExcludes(t, got, "EVILSPEAKER", "SECRETNAME", "秘密の会議")
 	})
 
-	t.Run("whisper path success", func(t *testing.T) {
+	t.Run("transcription path success", func(t *testing.T) {
 		logs := captureLog(t)
 		calls := 0
 		setMockTransport(t, func(r *http.Request) (*http.Response, error) {
 			calls++
 			switch calls {
 			case 1:
-				return fakeHTTPResponse(http.StatusOK, `{"language":"japanese","text":"SECRETWHISPER1"}`), nil
+				return fakeHTTPResponse(http.StatusOK, `{"languages":[{"code":"ja"}],"text":"秘密の音声 SECRETWHISPER2"}`), nil
 			case 2:
-				return fakeHTTPResponse(http.StatusOK, `{"text":"秘密の音声 SECRETWHISPER2"}`), nil
-			case 3:
 				return fakeHTTPResponse(http.StatusOK, openAITextResponse("SECRETOUT")), nil
 			default:
 				return fakeHTTPResponse(http.StatusOK, openAITextResponse("SECRETBT")), nil
@@ -296,11 +294,11 @@ func TestLogging_InterpretDoesNotLogUtterance(t *testing.T) {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
 		got := logs.String()
-		assertLogIncludes(t, got, "Whisper: detectedLang=japanese text runes=")
-		assertLogExcludes(t, got, "SECRETWHISPER1", "SECRETWHISPER2", "秘密の音声", "SECRETOUT", "SECRETBT")
+		assertLogIncludes(t, got, "transcription: detected=ja text runes=")
+		assertLogExcludes(t, got, "SECRETWHISPER", "秘密の音声", "SECRETOUT", "SECRETBT")
 	})
 
-	t.Run("whisper error body", func(t *testing.T) {
+	t.Run("transcription error body", func(t *testing.T) {
 		logs := captureLog(t)
 		setMockTransport(t, func(r *http.Request) (*http.Response, error) {
 			return fakeHTTPResponse(http.StatusBadRequest, `{"error":{"message":"SECRETBODY","type":"invalid_request_error","param":null,"code":null}}`), nil
@@ -312,13 +310,13 @@ func TestLogging_InterpretDoesNotLogUtterance(t *testing.T) {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
 		got := logs.String()
-		assertLogIncludes(t, got, "Whisper API status 400 (type=invalid_request_error code=none, body ")
+		assertLogIncludes(t, got, "Transcription API status 400 (type=invalid_request_error code=none, body ")
 		assertLogExcludes(t, got, "SECRETBODY")
 	})
 }
 
-// Whisper responses that cannot be decoded must not leak their body into the logs.
-func TestLogging_InterpretWhisperDecodeErrors(t *testing.T) {
+// Transcription responses that cannot be decoded must not leak their body into the logs.
+func TestLogging_InterpretTranscriptionDecodeErrors(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	t.Setenv("DEBUG_TRANSLATION", "")
 	tests := []struct {
@@ -326,9 +324,9 @@ func TestLogging_InterpretWhisperDecodeErrors(t *testing.T) {
 		reply   string
 		wantLog string
 	}{
-		{"not JSON", "SECRETWHISPER 秘密の音声", "Whisper (lang detection) error: decode Whisper response: json syntax error at offset"},
-		{"wrong type", `{"language":["SECRETLANG"],"text":"SECRETWHISPER 秘密の音声"}`, "Whisper (lang detection) error: decode Whisper response: json type error at offset"},
-		{"truncated", `{"language":"japanese","text":"SECRETWHISPER 秘密の音声`, "Whisper (lang detection) error: decode Whisper response: json decode error: unexpected EOF"},
+		{"not JSON", "SECRETWHISPER 秘密の音声", "transcription error: decode transcription response: json syntax error at offset"},
+		{"wrong type", `{"languages":"SECRETLANG","text":"SECRETWHISPER 秘密の音声"}`, "transcription error: decode transcription response: json type error at offset"},
+		{"truncated", `{"languages":[{"code":"ja"}],"text":"SECRETWHISPER 秘密の音声`, "transcription error: decode transcription response: json decode error: unexpected EOF"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -468,12 +466,6 @@ func TestLogHelpers(t *testing.T) {
 		{logSpeaker("ko", my, their), "invalid"},
 		{logSpeaker("", my, their), "invalid"},
 		{logSpeaker("x", LangInfo{ID: "x"}, their), "other"},
-		{logDetectedLang("japanese"), "japanese"},
-		{logDetectedLang("秘密 text"), "other"},
-		{logDetectedLang("secretpassword"), "other"},
-		{logDetectedLang("ja"), "ja"},
-		{logDetectedLang("haitian creole"), "haitian creole"},
-		{logDetectedLang("Japanese"), "other"},
 		{logFileExt("recording.MP4"), ".mp4"},
 		{logFileExt("secret.txt"), "other"},
 		{logFileExt("noext"), "other"},
@@ -528,12 +520,8 @@ func TestErrorBodyReadIsLimited(t *testing.T) {
 			_, err := callOpenAI(context.Background(), "test-key", "test-model", "prompt")
 			return err
 		},
-		"callOpenAITTS": func() error {
-			_, err := callOpenAITTS(context.Background(), "test-key", "test-model", "voice", "text")
-			return err
-		},
-		"callWhisper": func() error {
-			_, _, err := callWhisper(context.Background(), "test-key", "whisper-1", []byte("audio"), "recording.webm", "", "")
+		"callTranscribe": func() error {
+			_, _, err := callTranscribe(context.Background(), "test-key", "gpt-transcribe", []byte("audio"), "recording.webm", nil, "")
 			return err
 		},
 	}
@@ -763,22 +751,4 @@ func TestReadOpenAIErrorDetail_RealConnectionErrors(t *testing.T) {
 			}
 		})
 	}
-}
-
-// The TTS handler logs the timing of a successful call without the text to speak.
-func TestLogging_TTSSuccessLogsTimingWithoutText(t *testing.T) {
-	t.Setenv("OPENAI_API_KEY", "test-key")
-	logs := captureLog(t)
-	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		return fakeHTTPResponse(http.StatusOK, "audio-bytes"), nil
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/tts", strings.NewReader(`{"text":"秘密の読み上げ"}`))
-	rec := httptest.NewRecorder()
-	ttsHandler(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status=%d", rec.Code)
-	}
-	got := logs.String()
-	assertLogIncludes(t, got, "tts: runes=7 bytes=11 openai_ms=")
-	assertLogExcludes(t, got, "秘密の読み上げ", "TTS error")
 }

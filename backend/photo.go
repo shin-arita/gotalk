@@ -63,7 +63,7 @@ type visionRequest struct {
 // error bodies never reach the logs. An "incomplete" response cut off by max_output_tokens
 // returns errPhotoTooMuchText, so that it can be told apart from other failures.
 func callOpenAIVision(ctx context.Context, apiKey string, vr visionRequest) (string, error) {
-	if err := beginOpenAICall(ctx); err != nil {
+	if err := beginOpenAICall(ctx, photoCall); err != nil {
 		return "", err
 	}
 	type inputContent struct {
@@ -357,6 +357,11 @@ func photoHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, ok := startOpenAIWork(w, r.Context(), endpoint)
+	if !ok {
+		return
+	}
+	defer release()
 	ctx, cancel := context.WithTimeout(r.Context(), photoDeadline)
 	defer cancel()
 	ctx = withCallBudget(ctx, maxPhotoRequestCalls)

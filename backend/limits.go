@@ -46,10 +46,10 @@ const (
 	//     path = translation (with language detection) + back-translation. The protected path
 	//     falls back to the unprotected one only before its first OpenAI call, so the maximum is
 	//     the larger of the two, not their sum.
-	//   - /api/interpret without a transcript adds language detection and transcription.
+	//   - /api/interpret without a transcript adds one transcription (it also detects the language).
 	maxTranslationCalls       = 2 * (1 + maxTranslationRetries)
 	maxTranslateRequestCalls  = maxTranslationCalls
-	maxInterpretRequestCalls  = 2 + maxTranslationCalls
+	maxInterpretRequestCalls  = 1 + maxTranslationCalls
 	maxTTSRequestCalls        = 1
 	maxPhotoRequestCalls      = 1
 	openAIClientTimeout       = 120 * time.Second
@@ -83,6 +83,10 @@ const (
 	codeProtectionFailed   = "proper_noun_protection_failed"
 	codeNoTextFound        = "no_text_found"
 	codePhotoTooMuchText   = "photo_too_much_text"
+	codeRateLimited        = "rate_limited"
+	codeBusy               = "busy"
+	codeDailyLimitReached  = "daily_limit_reached"
+	codeForbidden          = "forbidden"
 )
 
 // logLimit logs a request stopped by a limit, a cancellation, or an OpenAI error that was
@@ -243,9 +247,9 @@ func withCallBudget(ctx context.Context, max int) context.Context {
 }
 
 // beginOpenAICall is called right before each OpenAI request. It stops the request when its
-// context has ended (canceled or past its deadline) or its call budget is used up, so no further
-// OpenAI call is made.
-func beginOpenAICall(ctx context.Context) error {
+// context has ended (canceled or past its deadline), its call budget is used up, or the daily quota
+// does not allow the call, so no further OpenAI call is made.
+func beginOpenAICall(ctx context.Context, call openAICall) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -255,6 +259,13 @@ func beginOpenAICall(ctx context.Context) error {
 		}
 		b.used++
 	}
+	if l := limiterFrom(ctx); l != nil {
+		if err := l.quota.consume(l.settings.units(call)); err != nil {
+			return err
+		}
+		// Saving can take time; the units stay consumed when the request ended meanwhile.
+		return ctx.Err()
+	}
 	return nil
 }
 
@@ -263,6 +274,7 @@ func beginOpenAICall(ctx context.Context) error {
 // writeUpstreamError writes the response for a failed OpenAI call (docs/rate-limit-design.md 5.7, 5.11).
 //   - The request context was canceled (the client has gone): nothing is written.
 //   - The request deadline passed: 504 timeout.
+//   - The daily quota: 429 daily_limit_reached, or 503 service_unavailable when it cannot be saved.
 //   - A spend limit or exhausted credit: 503 service_unavailable.
 //   - Another 429 from OpenAI (a temporary rate limit): 503 upstream_busy, with OpenAI's
 //     Retry-After when it is at most 60 seconds. It is not retried here.
@@ -281,6 +293,11 @@ func writeUpstreamError(w http.ResponseWriter, ctx context.Context, endpoint str
 	case errors.Is(ctxErr, context.DeadlineExceeded):
 		logLimit(endpoint, "timeout", http.StatusGatewayTimeout)
 		writeError(w, http.StatusGatewayTimeout, codeTimeout, "request timed out")
+		return
+	}
+	var qe *quotaError
+	if errors.As(err, &qe) {
+		writeQuotaError(w, ctx, endpoint, qe)
 		return
 	}
 	var se *openAIStatusError

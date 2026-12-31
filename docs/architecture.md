@@ -26,10 +26,10 @@ flowchart LR
   Frontend -->|POST /api/tts<br/>JSON text| Backend
   Frontend -->|POST /api/photo<br/>multipart image + languages| Backend
 
-  Backend -->|language detection / transcription| Transcriptions[OpenAI Audio Transcriptions API<br/>whisper-1 / WHISPER_MODEL default gpt-4o-transcribe]
-  Backend -->|translation / back translation| Responses[OpenAI Responses API<br/>OPENAI_MODEL default gpt-4o-mini]
+  Backend -->|language detection / transcription| Transcriptions[OpenAI Audio Transcriptions API<br/>OPENAI_TRANSCRIBE_MODEL default gpt-transcribe]
+  Backend -->|translation / back translation| Responses[OpenAI Responses API<br/>OPENAI_MODEL default gpt-6-luna]
   Backend -->|photo text reading and translation| Vision[OpenAI Responses API<br/>OPENAI_VISION_MODEL default gpt-6-luna]
-  Backend -->|speech synthesis| TTS[OpenAI Audio Speech API<br/>OPENAI_TTS_MODEL default gpt-4o-mini-tts]
+  Backend -->|speech synthesis| TTS[OpenAI Realtime API<br/>OPENAI_TTS_MODEL default gpt-realtime-2.1-mini]
 
   subgraph Runtime[Docker Compose runtime]
     Frontend
@@ -45,10 +45,13 @@ flowchart LR
 | Frontend | `frontend/src/pages/LanguageSelectPage.tsx` | 2 言語の選択 |
 | Frontend | `frontend/src/pages/InterpreterPage.tsx` | 録音、`SpeechRecognition`、写真の選択と前処理、翻訳 API 呼び出し、TTS 再生、履歴表示 |
 | Frontend | `frontend/src/languages.ts` | 対応言語と `SpeechRecognition` 用 locale |
-| Backend | `backend/main.go` | API handler、OpenAI API 呼び出し、文字起こし・翻訳・TTS の制御 |
+| Backend | `backend/main.go` | API handler、翻訳の OpenAI API 呼び出し、全体の制御 |
+| Backend | `backend/transcribe.go` | 文字起こしの呼び出しと、話した言語（翻訳の向き）の決定 |
+| Backend | `backend/tts.go` | 読み上げ。提供元は `speechSynthesizer` の差し替えで変えられる（今は OpenAI Realtime API だけ） |
+| Backend | `backend/ratelimit.go` | 回数の制限（全体の流量、同時の処理数、1日の枠、IP ごとの制限） |
 | Backend | `backend/photo.go` | `/api/photo` の handler、画像と Structured Outputs の OpenAI 呼び出し（`callOpenAIVision`）、応答の確かめ |
 | Backend | `backend/propnoun.go` | 固有名詞抽出、プレースホルダ保護、復元、検証、リトライ |
-| Runtime | `docker-compose.yml` | frontend / backend / backend-dev の Compose 定義 |
+| Runtime | `docker-compose.yml` | frontend / backend / frontend-dev / backend-dev の Compose 定義 |
 | Runtime | `docker-compose.staging.yml` | ステージングだけで使う override（`frontend`、`backend` の `mem_limit`） |
 | CI/CD | `.github/workflows/*.yml` | CI、CD、Codex review ラベル運用 |
 
@@ -64,7 +67,7 @@ Frontend はブラウザ上の会話 UI と、Backend API へのリクエスト�
 - 原文、翻訳文、バックトランスレーションを表示する
 - 文字の入力（原文が空の状態からの入力と、原文の編集）を確定したとき、`/api/translate` で翻訳する
 - 原文のカードの左のカメラのボタンで写真を選び、長辺 1280px 以下の JPEG に縮めて `/api/photo` に送り、行ごとの「元の行／訳の行」を表示する（逆翻訳は出さない。[ui.md](ui.md) の「8. 写真の翻訳」）
-- `/api/tts` から返る `audio/mpeg` を `AudioContext` で再生する（マイクを開いたまま `<audio>` で鳴らすと次の録音が壊れるため、`<audio>` は使わない）。マナーモードでも鳴るよう、再生の前に Audio Session API（`navigator.audioSession.type`）で音の扱いを `play-and-record` と宣言する（対応していないブラウザでは何もしない。`frontend/src/audio/audioSessionType.ts`）。デコード済みの音声を1組取っておき、同じ文字の2回目からは `/api/tts` を呼ばずに鳴らす
+- `/api/tts` から返る `audio/wav` を `AudioContext` で再生する（マイクを開いたまま `<audio>` で鳴らすと次の録音が壊れるため、`<audio>` は使わない）。マナーモードでも鳴るよう、再生の前に Audio Session API（`navigator.audioSession.type`）で音の扱いを `play-and-record` と宣言する（対応していないブラウザでは何もしない。`frontend/src/audio/audioSessionType.ts`）。デコード済みの音声を1組取っておき、同じ文字の2回目からは `/api/tts` を呼ばずに鳴らす
 - 画面内に会話履歴を保持して表示する
 
 Vite の開発サーバーでは `frontend/vite.config.ts` の proxy により、`/api` リクエストを `VITE_BACKEND_URL` または `http://localhost:8080` へ転送します。
@@ -79,12 +82,12 @@ Backend は Go の単一 HTTP サーバーとして動作し、OpenAI API キー
 - `/api/translate` でテキスト翻訳とバックトランスレーションを実行する
 - `/api/tts` で翻訳文の音声合成を実行する
 - `/api/photo` で写真（JPEG）を受け取り、OpenAI Responses API を1回だけ呼んで、写真の中の文字の読み取りと行ごとの翻訳を実行する（写真はディスクに書かず、メモリの中だけで扱う）
-- OpenAI Audio Transcriptions API、Responses API、Audio Speech API を呼び出す
+- OpenAI Audio Transcriptions API、Responses API、Realtime API（読み上げ）を呼び出す
 - 必要な場合に固有名詞保護を適用し、OpenAI への入力ではプレースホルダを保持させる
-- `/api/interpret` では、`transcript` がある場合は `speaker` に一致する言語を翻訳元にする。`transcript` がない場合は `whisper-1` で判定した言語を選択言語と照合して翻訳元を決め、`WHISPER_MODEL` で文字起こしする
+- `/api/interpret` では、`transcript` がある場合は `speaker` に一致する言語を翻訳元にする。`transcript` がない場合は1回の文字起こしで文字と言語を受け取り、その言語を選択言語と照合して翻訳元を決める（決められないときは `speaker` を使う）
 - `/api/translate` では、固有名詞保護を適用する経路（保護経路）では入力文字種や名前表現と選択言語から翻訳方向を決め、固有名詞保護を使わない経路（保護なし経路）では OpenAI Responses API で 2 言語候補から翻訳元を判定する
 - `language_mismatch`、`translation failed`、`tts failed` などのエラーを `{"error","code"}` の JSON で返す
-- 入力の大きさ、OpenAI の出力（`max_output_tokens`）、1リクエストあたりの OpenAI の呼び出しの回数を制限する（[rate-limit-design.md](rate-limit-design.md)）
+- 入力の大きさ、OpenAI の出力（`max_output_tokens`）、1リクエストあたりの OpenAI の呼び出しの回数、全体の流量、同時の処理数、1日の利用量を制限する（[rate-limit-design.md](rate-limit-design.md)）
 
 OpenAI への HTTP リクエストは、OpenAI 用の専用の `http.Client`（`Timeout` 120 秒）で送ります。各エンドポイントは `r.Context()` に deadline（`/api/interpret` 55 秒、`/api/translate` と `/api/tts` 25 秒）を付けた context を OpenAI の呼び出しに渡し（`/api/photo` は 55 秒）、クライアントの切断や deadline で残りの呼び出しをやめます。
 
@@ -94,32 +97,33 @@ HTTP サーバーは `http.Server` で起動し、`ReadHeaderTimeout` 10 秒、`
 
 | 用途 | API / endpoint | モデル指定 | 実装箇所 |
 | --- | --- | --- | --- |
-| 言語判定 | Audio Transcriptions API `/v1/audio/transcriptions` | `whisper-1` 固定（`langDetectionModel`） | `callWhisper` / `/api/interpret` |
-| 文字起こし | Audio Transcriptions API `/v1/audio/transcriptions` | `WHISPER_MODEL`、未設定時 `gpt-4o-transcribe` | `callWhisper` / `/api/interpret` |
-| 翻訳 | Responses API `/v1/responses` | `OPENAI_MODEL`、未設定時 `gpt-4o-mini` | `callOpenAI` |
-| バックトランスレーション | Responses API `/v1/responses` | `OPENAI_MODEL`、未設定時 `gpt-4o-mini` | `callOpenAI` |
-| 音声合成 | Audio Speech API `/v1/audio/speech` | `OPENAI_TTS_MODEL`、未設定時 `gpt-4o-mini-tts` | `callOpenAITTS` / `/api/tts` |
+| 文字起こしと言語判定 | Audio Transcriptions API `/v1/audio/transcriptions` | `OPENAI_TRANSCRIBE_MODEL`、未設定時 `gpt-transcribe` | `callTranscribe` / `/api/interpret` |
+| 翻訳 | Responses API `/v1/responses` | `OPENAI_MODEL`、未設定時 `gpt-6-luna` | `callOpenAI` |
+| バックトランスレーション | Responses API `/v1/responses` | `OPENAI_MODEL`、未設定時 `gpt-6-luna` | `callOpenAI` |
+| 音声合成 | Realtime API `/v1/realtime`（WebSocket） | `OPENAI_TTS_MODEL`、未設定時 `gpt-realtime-2.1-mini` | `openAIRealtimeTTS` / `/api/tts` |
 | 写真の文字の読み取りと翻訳 | Responses API `/v1/responses` | `OPENAI_VISION_MODEL`、未設定時 `gpt-6-luna`（推論の度合いは `OPENAI_VISION_REASONING_EFFORT`、未設定時 `none`） | `callOpenAIVision` / `/api/photo` |
 
-言語判定と文字起こしは、`/api/interpret` に `transcript` がない場合だけ実行します。`OPENAI_TTS_VOICE` は未設定時 `marin` です。`OPENAI_VISION_MODEL` と `OPENAI_VISION_REASONING_EFFORT` は `docker-compose.yml` が渡していないので、Compose で起動した Backend は未設定時の値で動きます。
+文字起こしは、`/api/interpret` に `transcript` がない場合だけ実行します。`OPENAI_TTS_VOICE` は未設定時 `marin` です。`OPENAI_VISION_MODEL` と `OPENAI_VISION_REASONING_EFFORT` は `docker-compose.yml` が渡していないので、Compose で起動した Backend は未設定時の値で動きます。
 
 ## 6. Docker 構成
 
-`docker-compose.yml` は 3 つの service を定義しています。
+`docker-compose.yml` は 4 つの service を定義しています。
 
 | Service | Container | Build context | Port | 主な用途 |
 | --- | --- | --- | --- | --- |
-| `frontend` | `gotalk-frontend` | `./frontend` | `127.0.0.1:5173:5173` | Vite dev server |
+| `frontend` | `gotalk-frontend` | `./frontend` | `127.0.0.1:5173:5173` | ビルドしたファイルを配る nginx |
 | `backend` | `gotalk-backend` | `./backend` | `127.0.0.1:8080:8080` | Go API server |
+| `frontend-dev` | なし | `./frontend` + `Dockerfile.dev` | `127.0.0.1:5175:5173` | 開発用の Vite dev server（`profiles: ["dev"]`） |
 | `backend-dev` | なし | `./backend` + `Dockerfile.dev` | なし | backend 開発用コンテナ（`profiles: ["dev"]`） |
 
-表のコンテナの名前とポートは既定の値です。`CONTAINER_PREFIX`、`FRONTEND_PORT`、`BACKEND_PORT` で変えられます（本番では変えません。[docker.md](docker.md) の「3.1 コンテナの名前、ポート、自動起動」を参照）。`frontend` と `backend` には `restart: unless-stopped` を設定し、Docker が起動したとき（VPS の再起動の後など）に自動で起動するようにしています。`backend` には `stop_grace_period: 30s` を設定し、graceful shutdown（最大 25 秒）が終わるまで待つようにしています。`frontend` と `backend` の `ports` は host の `127.0.0.1` だけに公開しています。本番の VPS では、HTTPS を終端する nginx が `127.0.0.1:5173` と `127.0.0.1:8080` に転送するため、外からは nginx 経由でだけ届きます（前提は [infrastructure.md の「ポートの公開範囲の前提」](infrastructure.md#ポートの公開範囲の前提) を参照）。`frontend` は `VITE_BACKEND_URL=http://backend:8080` を持ち、Vite proxy 経由で backend service へ接続します。`backend` には `OPENAI_API_KEY` と `OPENAI_MODEL` が渡されます（`DEBUG_TRANSLATION` は渡さないため、翻訳の debug log は出力されません）。Backend のログには発話の内容を出力しません（[infrastructure.md](infrastructure.md) の「Backend のログに出力する情報」を参照）。`backend-dev` には `OPENAI_API_KEY` と `OPENAI_MODEL` が渡されます。`backend-dev` は `profiles: ["dev"]` に属しているため、サービス名を指定しない `docker compose up` では起動せず、`docker compose run --rm backend-dev ...` で使います。
+表のコンテナの名前とポートは既定の値です。`CONTAINER_PREFIX`、`FRONTEND_PORT`、`BACKEND_PORT` で変えられます（本番では変えません。[docker.md](docker.md) の「3.1 コンテナの名前、ポート、自動起動」を参照）。`frontend` と `backend` には `restart: unless-stopped` を設定し、Docker が起動したとき（VPS の再起動の後など）に自動で起動するようにしています。`backend` には `stop_grace_period: 30s` を設定し、graceful shutdown（最大 25 秒）が終わるまで待つようにしています。`frontend` と `backend` の `ports` は host の `127.0.0.1` だけに公開しています。本番の VPS では、HTTPS を終端する nginx が `127.0.0.1:5173` と `127.0.0.1:8080` に転送するため、外からは nginx 経由でだけ届きます（前提は [infrastructure.md の「ポートの公開範囲の前提」](infrastructure.md#ポートの公開範囲の前提) を参照）。`frontend` の nginx は `/api/` を `http://backend:8080` に転送します。`backend` には API キー、モデルの名前、回数の制限の値が渡されます（[docker.md](docker.md) の「7. 環境変数」。`DEBUG_TRANSLATION` は渡さないため、翻訳の debug log は出力されません）。Backend のログには発話の内容を出力しません（[infrastructure.md](infrastructure.md) の「Backend のログに出力する情報」を参照）。`backend-dev` には `OPENAI_API_KEY` と `OPENAI_MODEL` が渡されます。`backend-dev` は `profiles: ["dev"]` に属しているため、サービス名を指定しない `docker compose up` では起動せず、`docker compose run --rm backend-dev ...` で使います。
 
 Dockerfile の概要:
 
-- `frontend/Dockerfile`: `node:22-alpine` を使い、`npm install` 後に `npm run dev -- --host` を実行する
-- `backend/Dockerfile`: `golang:1.24-alpine` で build し、`alpine:3.22` に binary をコピーして `./server` を実行する
-- `backend/Dockerfile.dev`: `golang:1.24-alpine` に Go の PATH 設定を追加する
+- `frontend/Dockerfile`: `node:22-alpine` で `npm ci` と `npm run build` を実行し、`nginxinc/nginx-unprivileged:stable-alpine` に出来上がったファイルだけをコピーして配る
+- `frontend/Dockerfile.dev`: 開発用。`node:22-alpine` で Vite dev server を動かす
+- `backend/Dockerfile`: `golang:1.27-alpine` で build し、`alpine:3.25` に binary をコピーして `./server` を実行する
+- `backend/Dockerfile.dev`: `golang:1.27-alpine` に Go の PATH 設定を追加する
 
 ## 7. 翻訳処理フロー
 
@@ -136,11 +140,9 @@ sequenceDiagram
   alt transcript is present
     BE->>BE: source = language matching speaker
   else transcript is absent
-    BE->>WH: whisper-1 language detection
-    WH-->>BE: detected language
-    BE->>BE: match detected language with myLanguage / theirLanguage
-    BE->>WH: WHISPER_MODEL transcription with language + prompt
-    WH-->>BE: transcribed text
+    BE->>WH: transcription with languages + prompt
+    WH-->>BE: transcribed text + detected languages
+    BE->>BE: match detected languages with myLanguage / theirLanguage (speaker when undecided)
   end
   BE->>BE: 固有名詞保護の適用判定
   alt protection applies and proper nouns extracted
@@ -162,9 +164,9 @@ sequenceDiagram
   BE-->>FE: text + sourceLanguage + targetLanguage + translatedText + backTranslation + ttsText
 ```
 
-`/api/interpret` は、`transcript` がある場合は `speaker` に一致する言語を翻訳元、もう一方を翻訳先にします。`transcript` がない場合は `whisper-1` の判定言語が `myLanguage`、`theirLanguage` のどちらに一致するかで翻訳方向を決め、どちらにも一致しない場合は `language_mismatch` を返します。
+`/api/interpret` は、`transcript` がある場合は `speaker` に一致する言語を翻訳元、もう一方を翻訳先にします。`transcript` がない場合は文字起こしで判定した言語が `myLanguage`、`theirLanguage` のどちらに一致するかで翻訳方向を決め（決められないときは `speaker` を使う）、どちらにも一致しない場合は `language_mismatch` を返します。
 
-`/api/translate` は、文字の入力（原文が空の状態からの入力と、原文の編集）を確定したときの翻訳で使います（本番の通訳の画面では、録音中の入力中の翻訳には使いません）。保護経路では入力文字種や名前表現と選択言語から翻訳方向を決め、保護なし経路では OpenAI Responses API に 2 言語候補から翻訳元を判定させます。保護なし経路で候補外または判定不能の場合は `language_mismatch` を返します。`/api/interpret` の保護なし経路は決めた翻訳方向のまま翻訳するため、`/api/interpret` が `language_mismatch` を返すのは Whisper 経路の言語照合で一致しなかった場合だけです。翻訳方向の詳細は [api.md](api.md) を参照してください。
+`/api/translate` は、文字の入力（原文が空の状態からの入力と、原文の編集）を確定したときの翻訳で使います（本番の通訳の画面では、録音中の入力中の翻訳には使いません）。保護経路では入力文字種や名前表現と選択言語から翻訳方向を決め、保護なし経路では OpenAI Responses API に 2 言語候補から翻訳元を判定させます。保護なし経路で候補外または判定不能の場合は `language_mismatch` を返します。`/api/interpret` の保護なし経路は決めた翻訳方向のまま翻訳するため、`/api/interpret` が `language_mismatch` を返すのは 文字起こし経路の言語照合で一致しなかった場合だけです。翻訳方向の詳細は [api.md](api.md) を参照してください。
 
 ## 8. 音声処理フロー
 
@@ -175,7 +177,7 @@ sequenceDiagram
   participant MR as MediaRecorder
   participant Browser as Browser SpeechRecognition
   participant BE as Backend
-  participant TTS as OpenAI Audio Speech API
+  participant TTS as OpenAI Realtime API
 
   User->>FE: tap language flag to start
   FE->>FE: use the kept microphone (getUserMedia only for the first recording or after the track ended)
@@ -193,8 +195,8 @@ sequenceDiagram
   User->>FE: tap speak button
   FE->>BE: POST /api/tts text (only when the text differs from the kept audio)
   BE->>TTS: synthesize speech
-  TTS-->>BE: audio/mpeg
-  BE-->>FE: audio/mpeg
+  TTS-->>BE: audio/wav
+  BE-->>FE: audio/wav
   FE->>FE: play audio with AudioContext (keep the decoded audio for the same text)
 ```
 
@@ -224,7 +226,7 @@ Backend では翻訳後に別 prompt でバックトランスレーションを�
 | Method | Path | 概要 |
 | --- | --- | --- |
 | `GET` | `/health` | Backend のヘルスチェック |
-| `POST` | `/api/tts` | テキストを受け取り、読み上げ音声 `audio/mpeg` を返す |
+| `POST` | `/api/tts` | テキストを受け取り、読み上げ音声 `audio/wav` を返す |
 | `POST` | `/api/interpret` | 録音音声、2 言語、話者、任意の認識テキストを受け取り、原文、翻訳、バックトランスレーションを返す |
 | `POST` | `/api/translate` | テキストと 2 言語を受け取り、翻訳とバックトランスレーションを返す |
 | `POST` | `/api/photo` | 写真（JPEG）と 2 言語を受け取り、写真の中の文字を行ごとに読み取って訳した結果を返す |
@@ -242,7 +244,7 @@ GitHub Actions は以下の workflow で構成されています。
 | `.github/workflows/cd-staging.yml` | `workflow_dispatch` | `main` にあるコミットのイメージを build し、ステージングに反映 |
 | `.github/workflows/codex-review-request.yml` | PR comment, PR synchronize | `@codex review` コメントと Bot 結果コメントをもとに `review-pending` / `merge-ready` / `merge-blocked` ラベルを管理 |
 
-CI の実装では Frontend は Node.js 22 をセットアップしています。Backend は `setup-go` の `go-version: "1.24"` と `check-latest: true` で、1.24 系の最新パッチをセットアップします。`backend/go.mod` の `go 1.24.0` は必要な最低バージョンです。Backend job は `go vet` の前に `gofmt -l .` で整形されていないファイルがないことを確認します。本番とステージングの反映は手動で起動したときだけ始まり、共通の `concurrency` の group（`gotalk-vps-deploy`）で1つずつ行います。イメージは CD (staging) が `docker build --pull` で1回だけ build し、本番は同じものを使います（[ci-cd.md](ci-cd.md) を参照）。
+CI の実装では Frontend は Node.js 22 をセットアップしています。Backend は `setup-go` の `go-version: "1.27"` と `check-latest: true` で、1.27 系の最新パッチをセットアップします。`backend/go.mod` の `go 1.26.0` は必要な最低バージョンです。Backend job は `go vet` の前に `gofmt -l .` で整形されていないファイルがないことを確認します。本番とステージングの反映は手動で起動したときだけ始まり、共通の `concurrency` の group（`gotalk-vps-deploy`）で1つずつ行います。イメージは CD (staging) が `docker build --pull` で1回だけ build し、本番は同じものを使います（[ci-cd.md](ci-cd.md) を参照）。
 
 CI/CD の詳細は [CI/CD](ci-cd.md) を参照してください。
 

@@ -34,7 +34,8 @@ API のエラーは、日本語の文字列ではなく `ApiError`（`frontend/s
 | --- | --- | --- |
 | `input_too_large` | 入力が長すぎます<br>短くしてもう一度お試しください | Backend の `input_too_large`（`/api/interpret` の 400、`/api/translate` の 400 と 413）。`/api/interpret` の 413 と `/api/tts` の場合を除く |
 | `service_unavailable` | 現在サービスを利用できません | Backend の `service_unavailable`（503） |
-| `upstream_busy` | 混み合っています<br>しばらくしてからお試しください | Backend の `upstream_busy`（503） |
+| `upstream_busy` | 混み合っています<br>しばらくしてからお試しください | Backend の `upstream_busy`、`busy`（503）と `rate_limited`（429） |
+| `daily_limit_reached` | 本日の利用上限に達しました<br>明日またお試しください | Backend の `daily_limit_reached`（429）。日本時間の0時に戻る |
 | `timeout` | 処理に時間がかかっています<br>もう一度お試しください | Backend の `timeout`（504） |
 | `tts_too_long` | この翻訳は長すぎます<br>読み上げは500文字までです | 読み上げる翻訳が 500 文字を超える場合（Frontend の確認）と、`/api/tts` の `input_too_large`。500 は `TTS_MAX_CHARS` から作ります |
 | `recording_too_long` | 録音が長すぎます<br>短く区切って話してください | `/api/interpret` の 413（本文の形式によらない）と、送る前の録音のサイズの確認で上限を超えた場合 |
@@ -52,9 +53,9 @@ API のエラーは、日本語の文字列ではなく `ApiError`（`frontend/s
 
 7言語の文言は `frontend/src/messages.ts` の `MESSAGES` を参照してください。
 
-表の `<br>` は改行です。日本語の文言のうち2つの文からなるもの（`input_too_large`、`upstream_busy`、`timeout`、`tts_too_long`、`recording_too_long`、`recording_start_failed`、`recording_failed`、`microphone_no_audio`、`generic_error`、`language_unclear`、`request_timeout` と、写真の翻訳の `photo_too_much_text`、`photo_load_failed`、`photo_too_large`）は、句点も読点も使わず、文と文の間を改行（`\n`）にしています。エラーの表示の位置（`error-text`）は `white-space: pre-line` なので、この改行と、2つの言語の間の空行は、そのまま表示されます。
+表の `<br>` は改行です。日本語の文言のうち2つの文からなるもの（`input_too_large`、`upstream_busy`、`daily_limit_reached`、`timeout`、`tts_too_long`、`recording_too_long`、`recording_start_failed`、`recording_failed`、`microphone_no_audio`、`generic_error`、`language_unclear`、`request_timeout` と、写真の翻訳の `photo_too_much_text`、`photo_load_failed`、`photo_too_large`）は、句点も読点も使わず、文と文の間を改行（`\n`）にしています。エラーの表示の位置（`error-text`）は `white-space: pre-line` なので、この改行と、2つの言語の間の空行は、そのまま表示されます。
 
-読み上げ（`/api/tts`）のエラーは、`tts_too_long`、`service_unavailable`、`upstream_busy`、`timeout` の場合だけ表示します。表示する文言がないエラー（502、ネットワークのエラー、timeout など）では何も表示せず、ログにだけ残します。本番の通訳の画面（`InterpreterPage`）では、録音中のリアルタイム翻訳はしません。
+読み上げ（`/api/tts`）のエラーは、`tts_too_long`、`service_unavailable`、`upstream_busy`、`daily_limit_reached`、`timeout` の場合だけ表示します。表示する文言がないエラー（502、ネットワークのエラー、timeout など）では何も表示せず、ログにだけ残します。本番の通訳の画面（`InterpreterPage`）では、録音中のリアルタイム翻訳はしません。
 
 ## 4. まだ共通の関数に寄せていない文言
 

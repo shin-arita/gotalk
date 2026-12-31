@@ -11,7 +11,7 @@ GoTalk の音声処理は、利用者が国旗ボタンから開始した発話�
 - 録音終了後の確定翻訳（`/api/interpret`）
 - 文字の入力（原文が空の状態からの入力と、原文の編集）を確定したときの翻訳（`/api/translate`）
 - Backend の `/api/tts`
-- OpenAI Audio Speech API
+- OpenAI Realtime API
 - Frontend の `AudioContext` での再生（`<audio>` は使いません）。再生の前に、音の扱いを `play-and-record` と宣言します（Audio Session API。マナーモードでも鳴らすため。[9. TTS](#9-tts)）
 
 `SpeechRecognition` は録音と並行して動き、認識テキストを表示と、`/api/interpret` に添える `transcript` に使います。本番の通訳の画面（`InterpreterPage`）では、録音中に `/api/translate` で話している途中の文字を訳すこと（リアルタイム翻訳）はしません（[7. リアルタイム翻訳](#7-リアルタイム翻訳)）。録音終了時は、録音音声を `/api/interpret` に送ります。ただし、認識テキストがなく、録音のデータが 1024 バイト未満のときは、マイクの音が来ていない（または押してすぐ止めた）ものとして送りません（[8.1](#81-マイクの音が来ないときの検出)）。認識テキストが得られている場合は `transcript` として同じリクエストに添え、Backend はそのテキストを翻訳します。認識テキストがない場合は、Backend が OpenAI の音声文字起こし API で言語判定と文字起こしを行います。
@@ -26,7 +26,7 @@ sequenceDiagram
   participant SR as SpeechRecognition
   participant IN as /api/interpret
   participant TTSAPI as /api/tts
-  participant Speech as OpenAI Audio Speech API
+  participant Speech as OpenAI Realtime API
   participant Audio as AudioContext
 
   User->>FE: 国旗ボタンをタップして録音開始
@@ -51,8 +51,8 @@ sequenceDiagram
   else 違う、または取っておいた音声がない
     FE->>TTSAPI: text = ttsText
     TTSAPI->>Speech: 音声合成
-    Speech-->>TTSAPI: audio/mpeg
-    TTSAPI-->>FE: audio/mpeg
+    Speech-->>TTSAPI: audio/wav
+    TTSAPI-->>FE: audio/wav
     FE->>Audio: decodeAudioData
     FE->>FE: { text, buffer } を取っておく
   end
@@ -85,7 +85,7 @@ Frontend の音声処理は、画面の `frontend/src/pages/InterpreterPage.tsx`
 
 録音終了時の流れは [8. 録音終了後](#8-録音終了後) を、中断のときの片付けは [6. 録音のライフサイクル](#6-録音のライフサイクル) を参照してください。
 
-音声再生は `handleSpeak` が担当します。`ready` のときだけ押せます。`/api/tts` に `{ text: ttsText }` を送信し、返却された `audio/mpeg` を `AudioContext` で鳴らします（`<audio>` は使いません。[9. TTS](#9-tts)）。同じ文字の2回目からは、`/api/tts` を呼ばずに、取っておいた音声を鳴らします。マナーモードでも鳴るよう、`AudioContext` を作る前に、音の扱いを `play-and-record` と宣言します（`frontend/src/audio/audioSessionType.ts` の `declarePlayAndRecord`。[9. TTS](#9-tts)）。
+音声再生は `handleSpeak` が担当します。`ready` のときだけ押せます。`/api/tts` に `{ text: ttsText }` を送信し、返却された `audio/wav` を `AudioContext` で鳴らします（`<audio>` は使いません。[9. TTS](#9-tts)）。同じ文字の2回目からは、`/api/tts` を呼ばずに、取っておいた音声を鳴らします。マナーモードでも鳴るよう、`AudioContext` を作る前に、音の扱いを `play-and-record` と宣言します（`frontend/src/audio/audioSessionType.ts` の `declarePlayAndRecord`。[9. TTS](#9-tts)）。
 
 ## 4. 録音と SpeechRecognition
 
@@ -392,7 +392,7 @@ Frontend は `handleSpeak` で、`status` が `ready` であることを確か�
 
 Backend の `/api/tts` は `POST` のみ受け付けます。`OPENAI_API_KEY` が未設定の場合は `service unavailable`、request body が不正な場合は `invalid request body`、`text` が空白のみの場合は `text is required` を返します。
 
-TTS model は `OPENAI_TTS_MODEL` を使い、未設定時は `gpt-4o-mini-tts` です。voice は `OPENAI_TTS_VOICE` を使い、未設定時は `marin` です。Backend は OpenAI Audio Speech API に `model`、`input`、`voice` を送信し、成功時は `audio/mpeg` を Frontend に返します。
+TTS model は `OPENAI_TTS_MODEL` を使い、未設定時は `gpt-realtime-2.1-mini` です。voice は `OPENAI_TTS_VOICE` を使い、未設定時は `marin` です。Backend は OpenAI Realtime API に WebSocket で文を送り、返った PCM に WAV のヘッダを付けて、成功時は `audio/wav` を Frontend に返します。
 
 `/api/tts` のタイムアウトは 30 秒で、タイムアウトになったら `AbortController` で `fetch` を abort します。
 
@@ -444,9 +444,9 @@ Frontend は、読み上げを `AudioContext` で鳴らします。マイクを�
 - `SpeechRecognition` に対応していない場合や、作成や `recognition.start()` に失敗した場合、エラーは表示せずに録音を継続します。この場合 `transcript` は送られず、Backend が録音音声から文字起こしします。
 - `/api/interpret` または `/api/translate`（再翻訳）が `422` で `language_mismatch` を返した場合、Frontend は「言語を聞き取れませんでした」「もう一度お話しください」の2行を表示し、`idle` に戻します。
 - `/api/interpret` または `/api/translate`（再翻訳）が Frontend でタイムアウトした場合、Frontend は「うまく翻訳できませんでした」「もう一度お願いします」の2行を表示し、`idle` に戻します。
-- それ以外で確定翻訳または再翻訳が失敗した場合、エラーの応答の `code` が `input_too_large`、`service_unavailable`、`upstream_busy`、`timeout` の場合は、それぞれ「入力が長すぎます」「短くしてもう一度お試しください」の2行、「現在サービスを利用できません」、「混み合っています」「しばらくしてからお試しください」の2行、「処理に時間がかかっています」「もう一度お試しください」の2行を表示します（[api.md](api.md) の「10. Frontend からの利用」）。それ以外の `code`、ネットワークのエラーなどでは、Frontend は「エラーが発生しました」「もう一度お試しください」の2行を表示して `idle` に戻します。再翻訳は、始めるときに前の翻訳の結果を消しているので、失敗したときも `idle` に戻します。
+- それ以外で確定翻訳または再翻訳が失敗した場合、エラーの応答の `code` が `input_too_large`、`service_unavailable`、`upstream_busy`（`rate_limited`、`busy` も同じ表示）、`daily_limit_reached`、`timeout` の場合は、それぞれ「入力が長すぎます」「短くしてもう一度お試しください」の2行、「現在サービスを利用できません」、「混み合っています」「しばらくしてからお試しください」の2行、「処理に時間がかかっています」「もう一度お試しください」の2行を表示します（[api.md](api.md) の「10. Frontend からの利用」）。それ以外の `code`、ネットワークのエラーなどでは、Frontend は「エラーが発生しました」「もう一度お試しください」の2行を表示して `idle` に戻します。再翻訳は、始めるときに前の翻訳の結果を消しているので、失敗したときも `idle` に戻します。
 - 読み上げる翻訳の結果が 500 文字を超える場合、Frontend は `/api/tts` を呼ばずに「この翻訳は長すぎます」「読み上げは500文字までです」の2行を表示します。翻訳の結果の表示は変えません（[api.md](api.md) の「10. Frontend からの利用」）。
-- TTS が失敗した場合、Frontend は `ready` に戻します。`code` が上の4つのどれかの場合は、その表示も出します（`input_too_large` の場合は、上の読み上げ用の文言）。それ以外の場合は何も表示しません。Backend では OpenAI Audio Speech API の呼び出し失敗時に `tts failed` を返します。
+- TTS が失敗した場合、Frontend は `ready` に戻します。`code` が上の4つのどれかの場合は、その表示も出します（`input_too_large` の場合は、上の読み上げ用の文言）。それ以外の場合は何も表示しません。Backend では OpenAI Realtime API の呼び出し失敗時に `tts failed` を返します。
 
 ## 11. 関連ドキュメント
 

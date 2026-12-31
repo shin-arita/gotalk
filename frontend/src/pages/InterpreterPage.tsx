@@ -336,7 +336,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
     formData.append('myLanguage', JSON.stringify({ id: speakerLang.id, label: speakerLang.label }))
     formData.append('theirLanguage', JSON.stringify({ id: otherLang.id, label: otherLang.label }))
     formData.append('speaker', speakerLang.id)
-    // Web Speech API のテキストがあれば送信 → バックエンドが Whisper 再文字起こしをスキップして翻訳に使用
+    // Web Speech API のテキストがあれば送信 → バックエンドが 文字起こしをスキップして翻訳に使用
     if (hasLiveTranscriptRef.current && recognizedTextRef.current) {
       formData.append('transcript', recognizedTextRef.current)
     }
