@@ -3,6 +3,9 @@
 PRODUCTION_DOMAIN=app.example.com
 STAGING_DOMAIN=staging.example.com
 
+# GoTalk とは別の、動かないページも置くときだけ、そのドメインを書く。ページは、このファイルの隣の pages/ に置く
+PAGES_DOMAIN=
+
 # 人が入るための利用者（サーバーに最初からいて、sudo が使えるもの）
 ADMIN_USER=ubuntu
 

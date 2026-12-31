@@ -13,10 +13,12 @@ echo token >"$work/acme/.well-known/acme-challenge/x"
 # shellcheck source=deploy/server/setup.sh
 . "$root/deploy/server/setup.sh"
 set +Eeu
-PRODUCTION_DOMAIN=app.example.com STAGING_DOMAIN=staging.example.com
-for file in http https; do render "nginx/$file.conf" >"$work/conf.d/gotalk-$file.conf"; done
+PRODUCTION_DOMAIN=app.example.com STAGING_DOMAIN=staging.example.com PAGES_DOMAIN=pages.example.com
+mkdir -p "$work/pages/sub"
+echo top >"$work/pages/index.html"; echo policy >"$work/pages/policy.html"; echo sub >"$work/pages/sub/index.html"
+for file in http https pages; do render "nginx/$file.conf" >"$work/conf.d/gotalk-$file.conf"; done
 cp "$root/deploy/test/nginx/upstream.conf" "$work/conf.d/"
-for domain in "$PRODUCTION_DOMAIN" "$STAGING_DOMAIN"; do
+for domain in "$PRODUCTION_DOMAIN" "$STAGING_DOMAIN" "$PAGES_DOMAIN"; do
   mkdir -p "$work/live/$domain"
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$domain" \
     -keyout "$work/live/$domain/privkey.pem" -out "$work/live/$domain/fullchain.pem" 2>/dev/null
@@ -26,6 +28,7 @@ chmod -R a+rX "$work"
 docker run -d --name "$name" -v "$work/conf.d:/etc/nginx/conf.d:ro" -v "$root/deploy/server/nginx/tls.conf:/etc/nginx/snippets/gotalk-tls.conf:ro" \
   -v "$root/deploy/server/nginx/proxy.conf:/etc/nginx/snippets/gotalk-proxy.conf:ro" \
   -v "$work/live:/etc/letsencrypt/live:ro" \
+  -v "$work/pages:/var/www/gotalk-pages:ro" \
   -v "$work/acme:/var/www/gotalk-acme:ro" "$image" >/dev/null || exit 1
 failed=0
 # 右側は「*」を使える形で比べる
@@ -76,6 +79,19 @@ expect "ステージング: /api/ は印を付けたまま Backend に渡す" \
   "$(get "$staging" /api/translate -H 'Cookie: __Host-gotalk_staging=ok' "${fake[@]}")" "staging-backend real=\[$gateway\] cookie=\[__Host-gotalk_staging=ok\] uri=\[/api/translate\]"
 expect "ステージング: /health は外に出さない" "$(code "$staging" /health)" 401
 expect "ステージング: 3 MiB を超えると nginx が断る" "$(code "$staging" /api/interpret --data-binary "@$work/3m1")" 413
+for page in "/ top" "/index.html top" "/policy.html policy" "/policy policy" "/sub/ sub"; do
+  expect "動かないページ: ${page% *}" "$(get "$PAGES_DOMAIN" "${page% *}")" "${page#* }"
+done
+expect "動かないページ: 無いものは 404" "$(code "$PAGES_DOMAIN" /api/translate)" 404
+expect "動かないページ: 読むだけ" "$(code "$PAGES_DOMAIN" / -d x)" 403
+expect "動かないページ: スクリプトを動かさない" "$(get "$PAGES_DOMAIN" / -o /dev/null -D - | grep -ci "^content-security-policy: default-src 'none'")" 1
+# 公開しない種類のファイルがあれば、組み立てを始める前に止まる
+pages_ok() { (check_pages "$work/pages") >/dev/null 2>&1 && echo yes || echo no; }
+expect "pages/: 決まった種類だけなら通す" "$(pages_ok)" yes
+for odd in .env x.js "a b.html" sub/x.html.bak; do
+  touch "$work/pages/$odd"; expect "pages/: $odd があれば止める" "$(pages_ok)" no; rm "$work/pages/$odd"
+done
+ln -s /etc/hostname "$work/pages/link.html"; expect "pages/: リンクがあれば止める" "$(pages_ok)" no
 expect "知らない名前は切る" "$(code other.example.com /; :)" 000
 plain() { curl -s --noproxy "$ip" -m 10 -H "Host: $1" "http://$ip$2" "${@:3}"; }
 expect "HTTP は HTTPS に送る" "$(plain "$app" '/a?b' -o /dev/null -w '%{http_code} %{redirect_url}')" "301 https://$app/a?b"
