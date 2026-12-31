@@ -15,6 +15,7 @@ fail() { echo "エラー: $*" >&2; exit 1; }
 # 公開してよい種類のファイルだけか。隠しファイル、リンク、読めない名前のものがあれば止める
 check_pages() {
   local odd
+  [ ! -L "$1" ] || fail "pages/ がリンクです。本物のフォルダにしてください"
   [ -f "$1/index.html" ] || fail "設定のファイルの隣の pages/ に index.html がありません"
   odd=$(cd "$1" && find . -mindepth 1 -regextype posix-extended ! \( -type d -regex '(\./)?([A-Za-z0-9_-]+/?)+' \) \
     ! \( -type f -regex '\./([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(html|css|png|jpg|svg|ico|txt)' \) | head -3)
