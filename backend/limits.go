@@ -72,21 +72,22 @@ var openAIClient = &http.Client{Timeout: openAIClientTimeout}
 
 // Error codes in the "code" field of error responses.
 const (
-	codeInvalidRequest     = "invalid_request"
-	codeInputTooLarge      = "input_too_large"
-	codeServiceUnavailable = "service_unavailable"
-	codeUpstreamBusy       = "upstream_busy"
-	codeTimeout            = "timeout"
-	codeUpstreamError      = "upstream_error"
-	codeInternalError      = "internal_error"
-	codeLanguageMismatch   = "language_mismatch"
-	codeProtectionFailed   = "proper_noun_protection_failed"
-	codeNoTextFound        = "no_text_found"
-	codePhotoTooMuchText   = "photo_too_much_text"
-	codeRateLimited        = "rate_limited"
-	codeBusy               = "busy"
-	codeDailyLimitReached  = "daily_limit_reached"
-	codeForbidden          = "forbidden"
+	codeInvalidRequest      = "invalid_request"
+	codeInputTooLarge       = "input_too_large"
+	codeServiceUnavailable  = "service_unavailable"
+	codeUpstreamBusy        = "upstream_busy"
+	codeTimeout             = "timeout"
+	codeUpstreamError       = "upstream_error"
+	codeInternalError       = "internal_error"
+	codeLanguageMismatch    = "language_mismatch"
+	codeProtectionFailed    = "proper_noun_protection_failed"
+	codeNoTextFound         = "no_text_found"
+	codePhotoTooMuchText    = "photo_too_much_text"
+	codeRateLimited         = "rate_limited"
+	codeBusy                = "busy"
+	codeDailyLimitReached   = "daily_limit_reached"
+	codeMonthlyLimitReached = "monthly_limit_reached"
+	codeForbidden           = "forbidden"
 )
 
 // logLimit logs a request stopped by a limit, a cancellation, or an OpenAI error that was
@@ -246,27 +247,34 @@ func withCallBudget(ctx context.Context, max int) context.Context {
 	return context.WithValue(ctx, callBudgetKey{}, &callBudget{max: max})
 }
 
-// beginOpenAICall is called right before each OpenAI request. It stops the request when its
-// context has ended (canceled or past its deadline), its call budget is used up, or the daily quota
-// does not allow the call, so no further OpenAI call is made.
-func beginOpenAICall(ctx context.Context, call openAICall) error {
+// beginOpenAICall is called right before each OpenAI request with the most units it can use. It
+// stops the request when its context has ended (canceled or past its deadline), its call budget is
+// used up, or the quota does not allow the call, so no further OpenAI call is made. The caller
+// settles the reservation once OpenAI has told the usage, and leaves it alone otherwise.
+func beginOpenAICall(ctx context.Context, maxUnits int) (*reservation, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if b, ok := ctx.Value(callBudgetKey{}).(*callBudget); ok {
 		if b.used >= b.max {
-			return fmt.Errorf("%w (max %d)", errCallLimit, b.max)
+			return nil, fmt.Errorf("%w (max %d)", errCallLimit, b.max)
 		}
 		b.used++
 	}
-	if l := limiterFrom(ctx); l != nil {
-		if err := l.quota.consume(l.settings.units(call)); err != nil {
-			return err
-		}
-		// Saving can take time; the units stay consumed when the request ended meanwhile.
-		return ctx.Err()
+	l := limiterFrom(ctx)
+	if l == nil {
+		return nil, nil // tests without the limiter
 	}
-	return nil
+	r, err := l.quota.reserve(maxUnits)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		// Saving can take time. The request ended meanwhile, so OpenAI is not called.
+		r.settle(0, nil)
+		return nil, err
+	}
+	return r, nil
 }
 
 // ─── error responses for OpenAI calls ────────────────────────────────────────
@@ -274,7 +282,7 @@ func beginOpenAICall(ctx context.Context, call openAICall) error {
 // writeUpstreamError writes the response for a failed OpenAI call (docs/rate-limit-design.md 5.7, 5.11).
 //   - The request context was canceled (the client has gone): nothing is written.
 //   - The request deadline passed: 504 timeout.
-//   - The daily quota: 429 daily_limit_reached, or 503 service_unavailable when it cannot be saved.
+//   - The quota: 429 daily_limit_reached or monthly_limit_reached, or 503 service_unavailable when it cannot be saved.
 //   - A spend limit or exhausted credit: 503 service_unavailable.
 //   - Another 429 from OpenAI (a temporary rate limit): 503 upstream_busy, with OpenAI's
 //     Retry-After when it is at most 60 seconds. It is not retried here.

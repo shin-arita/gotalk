@@ -7,6 +7,7 @@ export type MessageKey =
   | 'service_unavailable'
   | 'upstream_busy'
   | 'daily_limit_reached'
+  | 'monthly_limit_reached'
   | 'timeout'
   | 'tts_too_long'
   | 'recording_too_long'
@@ -65,6 +66,16 @@ export const MESSAGES: Record<MessageKey, Record<string, string>> = {
     'ko':    '오늘 이용 한도에 도달했습니다. 내일 다시 시도해 주세요.',
     'th':    'ถึงขีดจำกัดการใช้งานของวันนี้แล้ว กรุณาลองอีกครั้งพรุ่งนี้',
     'vi':    'Đã đạt giới hạn sử dụng hôm nay. Vui lòng thử lại vào ngày mai.',
+  },
+  // Backend の monthly_limit_reached（UTC の月の変わり目に戻る）
+  monthly_limit_reached: {
+    'ja':    '今月の利用上限に達しました\n来月またお試しください',
+    'en':    "This month's usage limit has been reached. Please try again next month.",
+    'zh-CN': '本月使用量已达上限，请下个月再试。',
+    'zh-TW': '本月使用量已達上限，請下個月再試。',
+    'ko':    '이번 달 이용 한도에 도달했습니다. 다음 달에 다시 시도해 주세요.',
+    'th':    'ถึงขีดจำกัดการใช้งานของเดือนนี้แล้ว กรุณาลองอีกครั้งเดือนหน้า',
+    'vi':    'Đã đạt giới hạn sử dụng tháng này. Vui lòng thử lại vào tháng sau.',
   },
   // Backend の timeout（504）
   timeout: {

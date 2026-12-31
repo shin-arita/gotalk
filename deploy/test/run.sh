@@ -31,12 +31,12 @@ verified() { record_of verified; }
 
 test_deploy_success() {
   release $A 11 1 && ok && has GOTALK_RESULT=deployed && [ "$(verified)" = "$A-11" ] &&
-    called "ports 5173 8080 prefix gotalk-production" && called "update --restart unless-stopped" &&
+    called "ports 5173 8080 prefix gotalk-production month 3000" && called "update --restart unless-stopped" &&
     not_called docker-compose.staging.yml && [ -z "$(record_of pending)" ]
 }
 test_second_deploy_is_not_blocked_by_own_changes() { release $A 11 1 && ok && release $B 12 2 && ok && server check production && ok; }
 test_staging_uses_its_own_place_and_ports() {
-  release $A 11 1 false staging && ok && called "ports 5174 8081 prefix gotalk-staging" && called docker-compose.staging.yml &&
+  release $A 11 1 false staging && ok && called "ports 5174 8081 prefix gotalk-staging month 1000" && called docker-compose.staging.yml &&
     [ -z "$(verified)" ] && server check production && ok
 }
 test_only_verified_two_releases_are_kept() {

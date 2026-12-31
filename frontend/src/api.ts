@@ -18,6 +18,7 @@ export const API_ERROR_MESSAGE_KEYS: Record<string, MessageKey> = {
   rate_limited: 'upstream_busy',
   busy: 'upstream_busy',
   daily_limit_reached: 'daily_limit_reached',
+  monthly_limit_reached: 'monthly_limit_reached',
   timeout: 'timeout',
   no_text_found: 'no_text_found',
   photo_too_much_text: 'photo_too_much_text',

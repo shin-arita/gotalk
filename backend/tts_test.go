@@ -120,7 +120,7 @@ func TestTTSHandler_Success(t *testing.T) {
 	}
 	r := ev.Response
 	if ev.Type != "response.create" || r.Conversation != "none" || len(r.OutputModalities) != 1 || r.OutputModalities[0] != "audio" ||
-		r.Audio.Output.Voice != "marin" || r.Audio.Output.Format != (realtimeAudioFormat{"audio/pcm", 24000}) || r.MaxOutputTokens != 4096 {
+		r.Audio.Output.Voice != "marin" || r.Audio.Output.Format != (realtimeAudioFormat{"audio/pcm", 24000}) || r.MaxOutputTokens != 270 {
 		t.Errorf("unexpected request: %+v", ev)
 	}
 	// The text goes only into the user message, never into the instructions.

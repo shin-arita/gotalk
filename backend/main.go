@@ -142,9 +142,6 @@ func ttsHandler(w http.ResponseWriter, r *http.Request) {
 // Every call sets max_output_tokens; a response that is not "completed" (for example "incomplete"
 // because max_output_tokens was reached) is treated as a failure.
 func callOpenAI(ctx context.Context, apiKey, model, prompt string) (string, error) {
-	if err := beginOpenAICall(ctx, responsesCall); err != nil {
-		return "", err
-	}
 	type reasoning struct {
 		Effort string `json:"effort"`
 	}
@@ -166,7 +163,8 @@ func callOpenAI(ctx context.Context, apiKey, model, prompt string) (string, erro
 		IncompleteDetails *struct {
 			Reason json.RawMessage `json:"reason"`
 		} `json:"incomplete_details"`
-		Output []outputItem `json:"output"`
+		Output []outputItem    `json:"output"`
+		Usage  json.RawMessage `json:"usage"`
 	}
 
 	body := reqBody{Model: model, Input: prompt, MaxOutputTokens: maxOutputTokens}
@@ -180,6 +178,10 @@ func callOpenAI(ctx context.Context, apiKey, model, prompt string) (string, erro
 		return "", err
 	}
 
+	call, err := beginOpenAICall(ctx, responsesMaxUnits(len(payload), 0, maxOutputTokens))
+	if err != nil {
+		return "", err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIResponsesURL, bytes.NewReader(payload))
 	if err != nil {
 		return "", err
@@ -202,6 +204,7 @@ func callOpenAI(ctx context.Context, apiKey, model, prompt string) (string, erro
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return "", fmt.Errorf("decode OpenAI response: %s", jsonErrSummary(err))
 	}
+	call.settle(responsesCost(result.Usage))
 
 	// Only "completed" proves that the generation finished. Any other status, including a missing,
 	// null, or empty one, is a failure (fail closed), so that a partial or malformed output is never
@@ -855,6 +858,9 @@ func main() {
 
 	settings, err := loadLimitSettings()
 	if err != nil {
+		log.Fatalf("invalid settings: %v", err)
+	}
+	if err := checkPricedModels(); err != nil {
 		log.Fatalf("invalid settings: %v", err)
 	}
 	srv := newServer(":8080", newMux(newLimiter(settings, time.Now)))

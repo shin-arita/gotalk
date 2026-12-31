@@ -46,7 +46,8 @@ func transcribePrompt(a, b LangInfo) string {
 // language codes detected in the audio (lowercase; empty when none could be detected).
 // languages are the languages that may be spoken, as hints.
 func callTranscribe(ctx context.Context, apiKey, model string, audioData []byte, filename string, languages []string, prompt string) (text string, detected []string, err error) {
-	if err := beginOpenAICall(ctx, transcriptionCall); err != nil {
+	call, err := beginOpenAICall(ctx, transcriptionUnits)
+	if err != nil {
 		return "", nil, err
 	}
 	var buf bytes.Buffer
@@ -103,10 +104,12 @@ func callTranscribe(ctx context.Context, apiKey, model string, audioData []byte,
 		Languages []struct {
 			Code string `json:"code"`
 		} `json:"languages"`
+		Usage json.RawMessage `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return "", nil, fmt.Errorf("decode transcription response: %s", jsonErrSummary(err))
 	}
+	call.settle(transcriptionCost(result.Usage))
 	for _, l := range result.Languages {
 		if code := strings.ToLower(strings.TrimSpace(l.Code)); code != "" {
 			detected = append(detected, code)

@@ -16,8 +16,8 @@ export LC_ALL=C
 
 command="${1:-}" environment="${2:-}"
 case "$environment" in
-  production) frontend_port=5173 backend_port=8080 ;;
-  staging) frontend_port=5174 backend_port=8081 ;;
+  production) frontend_port=5173 backend_port=8080 monthly_units=3000 ;;
+  staging) frontend_port=5174 backend_port=8081 monthly_units=1000 ;;
   *) echo "環境の名前が正しくありません"; exit 1 ;;
 esac
 app="$HOME/gotalk-$environment"
@@ -105,7 +105,7 @@ compose() {
   env -u COMPOSE_FILE -u COMPOSE_PROFILES \
     CONTAINER_PREFIX="gotalk-$environment" FRONTEND_PORT="$frontend_port" BACKEND_PORT="$backend_port" \
     FRONTEND_IMAGE="gotalk-release/frontend:$release" BACKEND_IMAGE="gotalk-release/backend:$release" \
-    COMPOSE_PROFILES="" \
+    COMPOSE_PROFILES="" MONTHLY_QUOTA_UNITS="$monthly_units" \
     docker compose --env-file "$app/.env" --project-directory "$app/releases/$release" \
     -p "gotalk-$environment" "${options[@]}" "$@"
 }
