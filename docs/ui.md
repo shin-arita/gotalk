@@ -53,6 +53,8 @@ API のエラーは、日本語の文字列ではなく `ApiError`（`frontend/s
 
 7言語の文言は `frontend/src/messages.ts` の `MESSAGES` を参照してください。
 
+エラーの文言は国旗の欄のすぐ下、スクロールする部分の外に表示します。履歴や長い訳があっても、下へスクロールしていても見えます。
+
 表の `<br>` は改行です。日本語の文言のうち2つの文からなるもの（`input_too_large`、`upstream_busy`、`daily_limit_reached`、`timeout`、`tts_too_long`、`recording_too_long`、`recording_start_failed`、`recording_failed`、`microphone_no_audio`、`generic_error`、`language_unclear`、`request_timeout` と、写真の翻訳の `photo_too_much_text`、`photo_load_failed`、`photo_too_large`）は、句点も読点も使わず、文と文の間を改行（`\n`）にしています。エラーの表示の位置（`error-text`）は `white-space: pre-line` なので、この改行と、2つの言語の間の空行は、そのまま表示されます。
 
 読み上げ（`/api/tts`）のエラーは、`tts_too_long`、`service_unavailable`、`upstream_busy`、`daily_limit_reached`、`timeout` の場合だけ表示します。表示する文言がないエラー（502、ネットワークのエラー、timeout など）では何も表示せず、ログにだけ残します。本番の通訳の画面（`InterpreterPage`）では、録音中のリアルタイム翻訳はしません。

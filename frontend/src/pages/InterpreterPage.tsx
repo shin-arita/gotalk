@@ -1096,6 +1096,11 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
         </div>
       )}
 
+      {/* スクロールする部分（page-content）の外に置く。履歴や長い訳があっても、下へスクロールしていても見える */}
+      {errorMessage && (status === 'idle' || status === 'ready') && (
+        <p className="error-text" role="alert">{errorMessage}</p>
+      )}
+
       <div className="page-content" inert={underlayInert}>
         <div className={`source-card${isEditing ? ' source-card--editing' : ''}`} onClick={handleSourceCardTap}>
           <button
@@ -1218,10 +1223,6 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
               </div>
             ))}
           </div>
-        )}
-
-        {errorMessage && (status === 'idle' || status === 'ready') && (
-          <p className="error-text" role="alert">{errorMessage}</p>
         )}
       </div>
 

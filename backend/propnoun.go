@@ -697,6 +697,19 @@ func hasJapaneseChars(s string) bool {
 	return false
 }
 
+// hasKana returns true if s contains at least one hiragana or katakana character (full or half width).
+// The middle dot (・) is not counted: Chinese text also uses it between the parts of foreign names.
+func hasKana(s string) bool {
+	for _, r := range s {
+		if (r >= 'ぁ' && r <= 'ゟ') || // Hiragana
+			(r >= 'ァ' && r <= 'ヿ' && r != '・') || // Katakana
+			(r >= 'ｦ' && r <= 'ﾟ') { // Half-width katakana
+			return true
+		}
+	}
+	return false
+}
+
 // collectMissingPlaceholders returns placeholders that appear fewer times than expected in output.
 func collectMissingPlaceholders(output string, expected map[string]int) []string {
 	var missing []string

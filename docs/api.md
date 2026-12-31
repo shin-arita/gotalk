@@ -270,7 +270,7 @@ transcript 経路と 文字起こし経路のどちらでも、翻訳元と翻�
 - 翻訳元言語が `ja` で、原文に日本語文字が含まれる場合
 - 翻訳先言語が `ja` 以外で、原文に英語自己紹介パターンが含まれる場合
 
-「日本語文字」は、ひらがな、カタカナ、CJK 統合漢字、CJK Extension A のいずれかです（`hasJapaneseChars`）。漢字だけの文も日本語文字を含むと判定されます。
+「日本語文字」は、ひらがな、カタカナ、CJK 統合漢字、CJK Extension A のいずれかです（`hasJapaneseChars`）。選択言語に `zh-CN` か `zh-TW` があるときは、漢字だけでは日本語か中国語か分からないため、かな（ひらがな、カタカナ。`・` は数えない）を含むときだけ「日本語文字を含む」とします（`hasKana`）。かなを含まない文は保護なし経路に進み、OpenAI が言語を判定します。
 
 この条件は `/api/translate` の条件とは異なります。保護経路のプレースホルダ化、検証、リトライは `/api/translate` と同じです。固有名詞が 1 件も抽出されなかった場合や Kagome tokenizer の初期化・抽出に失敗した場合、入力テキストに `__GT_PROPN_` が含まれる場合、プレースホルダ化したテキストがプレースホルダ検証に通らない場合に保護なし経路へ進む点も同じですが、進んだ後の処理が異なります。`/api/interpret` は決めた翻訳方向のまま翻訳だけを行い、`language_mismatch` は返しません。`/api/translate` は OpenAI Responses API に翻訳元を判定させるため、`language_mismatch` を返すことがあります。詳細は [proper-noun-protection.md](proper-noun-protection.md) を参照してください。
 

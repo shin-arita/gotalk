@@ -1292,3 +1292,41 @@ func TestCallOpenAI_NoOutputText(t *testing.T) {
 		}
 	}
 }
+
+// TestTranslateHandler_JapaneseChinesePair verifies that, for Japanese and Chinese, a text without
+// kana goes to OpenAI language detection instead of being taken as Japanese by proper noun protection.
+func TestTranslateHandler_JapaneseChinesePair(t *testing.T) {
+	const ja = `{"id":"ja","label":"Japanese"}`
+	const cn = `{"id":"zh-CN","label":"Chinese Simplified"}`
+	const tw = `{"id":"zh-TW","label":"Chinese Traditional"}`
+	const en = `{"id":"en","label":"English"}`
+	tests := []struct {
+		name, text, langs string
+		wantProtected     bool
+	}{
+		{"simplified, person and place names", "田中先生在东京站", ja + "," + cn, false},
+		{"traditional, Chinese first", "田中先生在東京車站", tw + "," + ja, false},
+		{"middle dot is not kana", "約翰・田中在東京", ja + "," + tw, false},
+		{"Japanese with kana", "田中さんは東京駅にいます", ja + "," + cn, true},
+		{"Han only with English stays Japanese", "東京駅", ja + "," + en, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("OPENAI_API_KEY", "test-key")
+			var first string
+			setMockTransport(t, func(r *http.Request) (*http.Response, error) {
+				b, _ := io.ReadAll(r.Body)
+				if first == "" {
+					first = string(b)
+				}
+				return fakeHTTPResponse(http.StatusInternalServerError, "{}"), nil
+			})
+			postJSON(translateHandler, "/api/translate", `{"text":"`+tt.text+`","languages":[`+tt.langs+`]}`)
+			detects := strings.Contains(first, "Candidate languages")
+			protects := strings.Contains(first, "__GT_PROPN_000__")
+			if detects == tt.wantProtected || protects != tt.wantProtected {
+				t.Errorf("detects=%v protects=%v, want protected=%v; first request=%s", detects, protects, tt.wantProtected, first)
+			}
+		})
+	}
+}

@@ -354,6 +354,19 @@ describe('InterpreterPage history', () => {
 
     expect(document.querySelectorAll('.history-item')).toHaveLength(6)
     expect(screen.queryByRole('button', { name: '履歴をすべて表示' })).not.toBeInTheDocument()
+
+    // 履歴があるときに失敗しても、エラーの文言はスクロールする部分の外（国旗の下）に出る（GOTALK-19）
+    vi.mocked(globalThis.fetch).mockResolvedValue(make500Response())
+    fireEvent.click(screen.getByRole('button', { name: '編集' }))
+    const textarea = screen.getByRole('textbox', { name: '原文を編集' })
+    fireEvent.change(textarea, { target: { value: 'fails' } })
+    await act(async () => {
+      fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false })
+    })
+    const alert = await screen.findByRole('alert')
+    expect(document.querySelectorAll('.history-item')).toHaveLength(6)
+    expect(alert.closest('.page-content')).toBeNull()
+    expect(alert.previousElementSibling).toHaveClass('lang-flags-bar')
   })
 })
 
