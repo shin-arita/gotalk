@@ -110,7 +110,7 @@ func buildInterpret(t *testing.T, audio []byte, fields map[string]string) *http.
 	t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
-	part, err := mw.CreateFormFile("audio", "recording.webm")
+	part, err := mw.CreateFormFile("audio", "recording.wav")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestInputLimits_FrontendFieldsMatchStructs(t *testing.T) {
 func TestInputLimits_Interpret(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 
-	t.Run("body over 1.5 MiB is 413", func(t *testing.T) {
+	t.Run("body over 2 MiB is 413", func(t *testing.T) {
 		failOnOpenAICall(t)
 		req := buildInterpret(t, bytes.Repeat([]byte{1}, maxInterpretBodyBytes), map[string]string{"myLanguage": jaLang, "theirLanguage": enLang})
 		rec := httptest.NewRecorder()
@@ -244,19 +244,19 @@ func TestInputLimits_Interpret(t *testing.T) {
 		assertErrorCode(t, rec, http.StatusRequestEntityTooLarge, codeInputTooLarge)
 	})
 
-	t.Run("audio over 1 MiB is 413", func(t *testing.T) {
+	t.Run("audio over 60 seconds is 413", func(t *testing.T) {
 		logs := captureLog(t)
 		failOnOpenAICall(t)
-		req := buildInterpret(t, bytes.Repeat([]byte{1}, maxAudioBytes+1), map[string]string{"myLanguage": jaLang, "theirLanguage": enLang})
+		req := buildInterpret(t, recordingWAV(make([]byte, maxPCMBytes+2)), map[string]string{"myLanguage": jaLang, "theirLanguage": enLang})
 		rec := httptest.NewRecorder()
 		interpretHandler(rec, req)
 		assertErrorCode(t, rec, http.StatusRequestEntityTooLarge, codeInputTooLarge)
 		assertLogIncludes(t, logs.String(), "limit: endpoint=/api/interpret limit_type=input_size status=413")
 	})
 
-	t.Run("audio of exactly 1 MiB is accepted", func(t *testing.T) {
+	t.Run("audio of exactly 60 seconds is accepted", func(t *testing.T) {
 		newRecordingMock(t, openAITextResponse("x"))
-		req := buildInterpret(t, bytes.Repeat([]byte{1}, maxAudioBytes), map[string]string{
+		req := buildInterpret(t, recordingWAV(make([]byte, maxPCMBytes)), map[string]string{
 			"myLanguage": jaLang, "theirLanguage": enLang, "speaker": "ja", "transcript": "hello",
 		})
 		rec := httptest.NewRecorder()
@@ -268,7 +268,7 @@ func TestInputLimits_Interpret(t *testing.T) {
 
 	t.Run("transcript over 500 characters is 400", func(t *testing.T) {
 		failOnOpenAICall(t)
-		req := buildInterpret(t, []byte("audio"), map[string]string{
+		req := buildInterpret(t, testRecording, map[string]string{
 			"myLanguage": jaLang, "theirLanguage": enLang, "speaker": "ja", "transcript": strings.Repeat("あ", maxTextRunes+1),
 		})
 		rec := httptest.NewRecorder()
@@ -278,7 +278,7 @@ func TestInputLimits_Interpret(t *testing.T) {
 
 	t.Run("transcript of 500 characters with surrounding spaces is accepted", func(t *testing.T) {
 		newRecordingMock(t, openAITextResponse("x"))
-		req := buildInterpret(t, []byte("audio"), map[string]string{
+		req := buildInterpret(t, testRecording, map[string]string{
 			"myLanguage": jaLang, "theirLanguage": enLang, "speaker": "en", "transcript": "  " + strings.Repeat("a", maxTextRunes) + "  ",
 		})
 		rec := httptest.NewRecorder()
@@ -517,7 +517,7 @@ func TestMaxOpenAICalls(t *testing.T) {
 	t.Run("interpret without transcript worst case", func(t *testing.T) {
 		replies := append([]string{`{"languages":[{"code":"ja"}],"text":"博多駅に行きます"}`}, protectedReplies...)
 		m := newRecordingMock(t, replies...)
-		req := buildInterpret(t, []byte("audio"), map[string]string{"myLanguage": jaLang, "theirLanguage": enLang})
+		req := buildInterpret(t, testRecording, map[string]string{"myLanguage": jaLang, "theirLanguage": enLang})
 		rec := httptest.NewRecorder()
 		interpretHandler(rec, req)
 		if rec.Code != http.StatusOK || len(m.urls) != maxInterpretRequestCalls {
@@ -527,7 +527,7 @@ func TestMaxOpenAICalls(t *testing.T) {
 
 	t.Run("interpret with transcript worst case", func(t *testing.T) {
 		m := newRecordingMock(t, protectedReplies...)
-		req := buildInterpret(t, []byte("audio"), map[string]string{
+		req := buildInterpret(t, testRecording, map[string]string{
 			"myLanguage": jaLang, "theirLanguage": enLang, "speaker": "ja", "transcript": "博多駅に行きます",
 		})
 		rec := httptest.NewRecorder()
@@ -591,12 +591,12 @@ func TestOpenAIErrors_Conversion(t *testing.T) {
 		}},
 		{"interpret transcription", func() *httptest.ResponseRecorder {
 			rec := httptest.NewRecorder()
-			interpretHandler(rec, buildInterpret(t, []byte("audio"), map[string]string{"myLanguage": jaLang, "theirLanguage": enLang}))
+			interpretHandler(rec, buildInterpret(t, testRecording, map[string]string{"myLanguage": jaLang, "theirLanguage": enLang}))
 			return rec
 		}},
 		{"interpret transcript", func() *httptest.ResponseRecorder {
 			rec := httptest.NewRecorder()
-			interpretHandler(rec, buildInterpret(t, []byte("audio"), map[string]string{
+			interpretHandler(rec, buildInterpret(t, testRecording, map[string]string{
 				"myLanguage": enLang, "theirLanguage": jaLang, "speaker": "en", "transcript": "the SECRET plan",
 			}))
 			return rec
@@ -724,10 +724,10 @@ func TestCancellation_StopsFurtherOpenAICalls(t *testing.T) {
 			return httptest.NewRequest(http.MethodPost, "/api/translate", strings.NewReader(translateBody("博多駅に行きます")))
 		}, translateHandler},
 		{"interpret after transcription", `{"languages":[{"code":"ja"}],"text":"x"}`, func(t *testing.T) *http.Request {
-			return buildInterpret(t, []byte("audio"), map[string]string{"myLanguage": jaLang, "theirLanguage": enLang})
+			return buildInterpret(t, testRecording, map[string]string{"myLanguage": jaLang, "theirLanguage": enLang})
 		}, interpretHandler},
 		{"interpret transcript", openAITextResponse("x"), func(t *testing.T) *http.Request {
-			return buildInterpret(t, []byte("audio"), map[string]string{"myLanguage": enLang, "theirLanguage": jaLang, "speaker": "en", "transcript": "hello"})
+			return buildInterpret(t, testRecording, map[string]string{"myLanguage": enLang, "theirLanguage": jaLang, "speaker": "en", "transcript": "hello"})
 		}, interpretHandler},
 	}
 	for _, tt := range tests {
@@ -789,7 +789,7 @@ func TestDeadline_Returns504(t *testing.T) {
 		"tts": func() *httptest.ResponseRecorder { return postJSON(ttsHandler, "/api/tts", `{"text":"hello"}`) },
 		"interpret": func() *httptest.ResponseRecorder {
 			rec := httptest.NewRecorder()
-			interpretHandler(rec, buildInterpret(t, []byte("audio"), map[string]string{"myLanguage": jaLang, "theirLanguage": enLang}))
+			interpretHandler(rec, buildInterpret(t, testRecording, map[string]string{"myLanguage": jaLang, "theirLanguage": enLang}))
 			return rec
 		},
 	}

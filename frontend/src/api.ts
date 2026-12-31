@@ -95,12 +95,9 @@ export function messageKeyForError(endpoint: string, e: unknown): MessageKey {
   return 'generic_error'
 }
 
-// /api/interpret に送る録音の Blob と、/api/photo に送る写真の JPEG の最大のバイト数（1,032,192 バイト）。
-// 本番の nginx の client_max_body_size（既定の 1m = 1,048,576 バイト）から、multipart のほかのフィールドの分の
-// 余白として 16 KiB（16,384 バイト）を引いた値。
-// 明らかに大きい録音や写真の無駄な送信を避けるための、使い勝手のための事前の確認で、nginx の 413 を完全に予測するものでは
-// ない（multipart の boundary や各 part の header、ほかのフィールドも body に含まれるため）。費用やセキュリティの
-// 境界ではない（境界は Backend と nginx の上限）。第2段階で nginx の上限を Backend と合わせるときに見直すこと
+// /api/photo に送る写真の JPEG の最大のバイト数（1,032,192 バイト）。Backend の上限（body 全体で 1 MiB）から、
+// multipart のほかのフィールドの分の余白として 16 KiB を引いた値。無駄な送信を避けるための事前の確認で、
+// 費用やセキュリティの境界ではない（境界は Backend と nginx の上限）
 export const MAX_UPLOAD_BYTES = 1_048_576 - 16_384
 
 // 録音のデータがこれより小さく、音声認識の文字がないときは、/api/interpret に送らない（1,024 バイト。docs/speech-flow.md）。

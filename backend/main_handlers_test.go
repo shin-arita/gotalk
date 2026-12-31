@@ -49,7 +49,7 @@ func openAITextResponse(text string) string {
 func buildInterpretRequestWithTranscript(audioData []byte, myLang, theirLang, speaker, transcript string) (*http.Request, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
-	part, err := mw.CreateFormFile("audio", "test.webm")
+	part, err := mw.CreateFormFile("audio", "test.wav")
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +76,7 @@ func buildInterpretRequest(audioData []byte, includeAudio bool, myLang, theirLan
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	if includeAudio {
-		part, err := mw.CreateFormFile("audio", "test.webm")
+		part, err := mw.CreateFormFile("audio", "test.wav")
 		if err != nil {
 			return nil, err
 		}
@@ -361,7 +361,7 @@ func TestInterpretHandler_NoAudio(t *testing.T) {
 
 func TestInterpretHandler_InvalidMyLanguage(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
-	req, err := buildInterpretRequest([]byte("audio"), true, "not-json", `{"id":"en","label":"English"}`)
+	req, err := buildInterpretRequest(testRecording, true, "not-json", `{"id":"en","label":"English"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ func TestInterpretHandler_InvalidMyLanguage(t *testing.T) {
 
 func TestInterpretHandler_EmptyMyLanguageID(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
-	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"","label":"Japanese"}`, `{"id":"en","label":"English"}`)
+	req, err := buildInterpretRequest(testRecording, true, `{"id":"","label":"Japanese"}`, `{"id":"en","label":"English"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +387,7 @@ func TestInterpretHandler_EmptyMyLanguageID(t *testing.T) {
 
 func TestInterpretHandler_InvalidTheirLanguage(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
-	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"ja","label":"Japanese"}`, "not-json")
+	req, err := buildInterpretRequest(testRecording, true, `{"id":"ja","label":"Japanese"}`, "not-json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ func TestInterpretHandler_InvalidTheirLanguage(t *testing.T) {
 
 func TestInterpretHandler_EmptyTheirLanguageID(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
-	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"ja","label":"Japanese"}`, `{"id":"","label":"English"}`)
+	req, err := buildInterpretRequest(testRecording, true, `{"id":"ja","label":"Japanese"}`, `{"id":"","label":"English"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +416,7 @@ func TestInterpretHandler_TranscriptionTransportError(t *testing.T) {
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("network error")
 	})
-	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
+	req, err := buildInterpretRequest(testRecording, true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +432,7 @@ func TestInterpretHandler_NoLanguageAndNoSpeaker(t *testing.T) {
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
 		return fakeHTTPResponse(http.StatusOK, `{"languages":[],"text":"こんにちは"}`), nil
 	})
-	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
+	req, err := buildInterpretRequest(testRecording, true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +448,7 @@ func TestInterpretHandler_LanguageMismatch(t *testing.T) {
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
 		return fakeHTTPResponse(http.StatusOK, `{"languages":[{"code":"zh"}],"text":"你好"}`), nil
 	})
-	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
+	req, err := buildInterpretRequest(testRecording, true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +471,7 @@ func TestInterpretHandler_TranslationError(t *testing.T) {
 			return nil, fmt.Errorf("openai error")
 		}
 	})
-	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
+	req, err := buildInterpretRequest(testRecording, true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,7 +495,7 @@ func TestInterpretHandler_InvalidTranslationJSON(t *testing.T) {
 			return fakeHTTPResponse(http.StatusOK, openAITextResponse("not valid json")), nil
 		}
 	})
-	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
+	req, err := buildInterpretRequest(testRecording, true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +526,7 @@ func TestInterpretHandler_Success_MyLangMatch(t *testing.T) {
 			return fakeHTTPResponse(http.StatusOK, openAITextResponse(result)), nil
 		}
 	})
-	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
+	req, err := buildInterpretRequest(testRecording, true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +557,7 @@ func TestInterpretHandler_Success_TheirLangMatch(t *testing.T) {
 			return fakeHTTPResponse(http.StatusOK, openAITextResponse(result)), nil
 		}
 	})
-	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
+	req, err := buildInterpretRequest(testRecording, true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +689,7 @@ func TestInterpretHandler_TranscriptPath_PromptForbidsSpeechCorrection(t *testin
 		return fakeHTTPResponse(http.StatusOK, openAITextResponse("I am Japanese and Arita Shin.")), nil
 	})
 	req, err := buildInterpretRequestWithTranscript(
-		[]byte("audio"),
+		testRecording,
 		`{"id":"ja","label":"Japanese"}`,
 		`{"id":"en","label":"English"}`,
 		"ja",
@@ -1143,7 +1143,7 @@ func TestInterpretHandler_InputContainsPlaceholderPrefix(t *testing.T) {
 		return fakeHTTPResponse(http.StatusOK, openAITextResponse("__GT_PROPN_000__は博多駅にあります。")), nil
 	})
 	req, err := buildInterpretRequestWithTranscript(
-		[]byte("audio"),
+		testRecording,
 		`{"id":"ja","label":"Japanese"}`,
 		`{"id":"en","label":"English"}`,
 		"ja",
@@ -1219,7 +1219,7 @@ func TestInterpretHandler_EnglishIntroName(t *testing.T) {
 		return fakeHTTPResponse(http.StatusOK, openAITextResponse("I am taro suzuki.")), nil
 	})
 	req, err := buildInterpretRequestWithTranscript(
-		[]byte("audio"),
+		testRecording,
 		`{"id":"en","label":"English"}`,
 		`{"id":"ja","label":"Japanese"}`,
 		"en",

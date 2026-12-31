@@ -75,7 +75,7 @@ OpenAI の利用料を守るためのレート制限の設計は [rate-limit-des
 | nginx の `proxy_read_timeout` | 60 秒 | 60 秒 | 60 秒 |
 | Frontend の timeout | 65 秒 | 30 秒 | 30 秒 |
 
-Backend の deadline を 60 秒より長くする場合は、`deploy/server/nginx/https.conf` の `proxy_read_timeout` も合わせて変える必要があります。nginx の `client_max_body_size` は、`/api/interpret` が 3 MiB、ほかの `/api/` が 2 MiB です。Backend の上限（`/api/interpret` は 1.5 MiB、写真は 1 MiB）より大きくして、Backend が先に断るようにしています。
+Backend の deadline を 60 秒より長くする場合は、`deploy/server/nginx/https.conf` の `proxy_read_timeout` も合わせて変える必要があります。nginx の `client_max_body_size` は、`/api/interpret` が 3 MiB、ほかの `/api/` が 2 MiB です。Backend の上限（`/api/interpret` は 2 MiB、写真は 1 MiB）より大きくして、Backend が先に断るようにしています。
 
 Backend は CORS のヘッダを付けません。本番は nginx、開発環境は Vite の proxy を通るので、ブラウザから見て Frontend と API は同じオリジンです。
 
@@ -179,7 +179,7 @@ Backend のログには、利用者の発話の内容を出力しません。障
 | 処理の種類と結果 | `translate result: ja -> en`、`interpret result: en -> ja` |
 | 言語 | 選択言語、翻訳元と翻訳先、文字起こしで判定した言語。対応言語の ID（`backend/languages.go` の `supportedLanguages`。`frontend/src/languages.ts` と同じ）と `unknown` 以外は `other` と出力し、文字起こしで判定した言語は、言語コード（`ja` など）の許可リスト（`backend/langcodes.go`。openai/whisper の `whisper/tokenizer.py` の `LANGUAGES` から作成）にない値を `other` と出力する |
 | テキストの長さ | 文字起こしや翻訳の対象のテキストの文字数（rune の数）。例：`translate: text runes=7 lang0=ja lang1=en` |
-| リクエストの概要 | `speaker`（選択言語のどちらかに一致する場合だけその言語、それ以外は `invalid`）、音声のファイルの拡張子（`.webm`、`.mp4`、`.ogg` 以外は `other`）、音声のサイズ、`transcript` の有無 |
+| リクエストの概要 | `speaker`（選択言語のどちらかに一致する場合だけその言語、それ以外は `invalid`）、音声の長さ（ミリ秒）、`transcript` の有無 |
 | 制限とキャンセル | 入力の上限を超えた、クライアントが切断した、処理の deadline に達した、OpenAI のエラーを変換した場合に、`endpoint`、`limit_type`（`input_size`、`canceled`、`timeout`、`service_unavailable`、`upstream_busy`、`global_rate`、`busy`、`daily`、`quota_state_error`、`ip_rate`、`ip_hourly`、`ip_overflow`、`untrusted_proxy`）、返した status（応答を書かない `canceled` は `none`）を出力する。例：`limit: endpoint=/api/translate limit_type=input_size status=400` |
 | エラーの種類 | OpenAI API の HTTP status、エラー応答の `error.type` と `error.code`（英小文字、数字、`_` だけの 64 文字以下の値の場合だけ。null や欠落は `none`、それ以外は `invalid`）、エラー応答の本文のバイト数（エラー応答の本文は 64 KiB までしか読まず、それを超える場合は `body over 65536 bytes (truncated)`、読み取りが途中で失敗した場合は `body read error after N bytes (<原因>)` と出力する。原因は、接続が途中で切れた場合は `unexpected EOF`、タイムアウトの場合は `timeout`、それ以外はエラーの型。失敗する前に完全なエラーの JSON を受け取れていた場合は、`type=server_error code=none, body read error after 64 bytes (unexpected EOF)` のように `type` と `code` も添える）、JSON のデコードエラーの種類と位置（`EOF` と `unexpected EOF` を区別する）、固有名詞保護の検証エラーの種類。例：`OpenAI error: OpenAI API returned status 429 (type=insufficient_quota code=insufficient_quota, body 312 bytes)` |
 

@@ -346,10 +346,18 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 		writeTextTooLong(w, endpoint)
 		return
 	}
+	// The audio is not used when there is a transcript, so it may be empty then.
+	var pcm []byte
+	if len(audioData) > 0 || clientTranscript == "" {
+		if pcm, err = recordingPCM(audioData); err != nil {
+			writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
+			return
+		}
+	}
 
-	log.Printf("interpret: myLang=%s theirLang=%s speaker=%s fileExt=%s size=%d hasTranscript=%v",
+	log.Printf("interpret: myLang=%s theirLang=%s speaker=%s audioMs=%d hasTranscript=%v",
 		logLang(myLang.ID), logLang(theirLang.ID), logSpeaker(speaker, myLang, theirLang),
-		logFileExt(fileHeader.Filename), len(audioData), clientTranscript != "")
+		len(pcm)/recordingBytesPerMS, clientTranscript != "")
 
 	// speaker is optional without a transcript, but when sent it must be one of the two languages.
 	if speaker != "" && speaker != myLang.ID && speaker != theirLang.ID {
@@ -386,7 +394,7 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 		// Fallback path: no transcript (Web Speech API unavailable) — transcribe the audio. The same
 		// call detects the language.
 		text, detected, err := callTranscribe(ctx, apiKey, envOr("OPENAI_TRANSCRIBE_MODEL", defaultTranscribeModel),
-			audioData, fileHeader.Filename, []string{myLang.ID, theirLang.ID}, transcribePrompt(myLang, theirLang))
+			recordingWAV(pcm), "recording.wav", []string{myLang.ID, theirLang.ID}, transcribePrompt(myLang, theirLang))
 		if err != nil {
 			log.Printf("transcription error: %v", err)
 			writeUpstreamError(w, ctx, endpoint, err, "transcription failed")

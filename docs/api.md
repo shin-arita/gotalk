@@ -47,8 +47,8 @@ Backend は CORS のヘッダ（`Access-Control-Allow-*`）を付けません。
 
 | 対象 | 上限 | 超えた場合 |
 | --- | --- | --- |
-| `/api/interpret` の body 全体 | 1.5 MiB（解析の前に `http.MaxBytesReader`） | 413 `input_too_large` |
-| `/api/interpret` の `audio` | 1 MiB | 413 `input_too_large` |
+| `/api/interpret` の body 全体 | 2 MiB（解析の前に `http.MaxBytesReader`） | 413 `input_too_large` |
+| `/api/interpret` の `audio` | 1,920,044 バイト（見出し 44 バイトと、音の部分 60 秒分の 1,920,000 バイト） | 413 `input_too_large` |
 | `/api/interpret` の `transcript` | 前後の空白を除いて 500 文字（rune） | 400 `input_too_large` |
 | `/api/translate`、`/api/tts` の body 全体 | 16 KiB（解析の前に `http.MaxBytesReader`） | 413 `input_too_large` |
 | `/api/translate`、`/api/tts` の `text` | 500 文字（rune） | 400 `input_too_large` |
@@ -58,7 +58,7 @@ Backend は CORS のヘッダ（`Access-Control-Allow-*`）を付けません。
 
 `/api/interpret` は、フィールドの値を multipart の body からだけ読みます（`r.PostFormValue`）。URL の query の値（例：`/api/interpret?transcript=...`）は使いません。そのため、上限を確かめた値だけが使われます。
 
-第1段階では、本番の nginx の `client_max_body_size`（既定の 1m）が Backend の上限（body 全体 1.5 MiB）より先に効き、HTML の 413 を返します。費用の防御としては安全側ですが、Backend の構造化されたエラー（JSON の `code`）が返らないため、利用者への表示に問題があることが、本番の確認で分かりました。Frontend は `/api/interpret` の 413 を、本文の形式にかかわらず「録音が長すぎます」「短く区切って話してください」の2行として表示します。また、送る前に録音の Blob のサイズを確かめ、1,032,192 バイト（nginx の 1 MiB から、ほかのフィールドの分の余白として 16 KiB を引いた値。`frontend/src/api.ts` の `MAX_UPLOAD_BYTES`）を超える場合は送らずに同じ文言を表示します。`/api/photo` に送る写真の JPEG も、同じ値で確かめます（[8. POST /api/photo](#8-post-apiphoto)）。この確認は使い勝手のための事前の確認で、nginx の 413 を完全に予測するものではありません（multipart の boundary や各 part の header、ほかのフィールドも body に含まれるため）。費用やセキュリティの境界でもありません。nginx の上限は第2段階で Backend の上限と合わせます。
+Backend の上限を超えると、Backend が先に断ります。nginx の `client_max_body_size` は、それより大きい外側の守りです（[infrastructure.md](infrastructure.md)）。Frontend は `/api/interpret` の 413 を、本文の形式にかかわらず「録音が長すぎます」「短く区切って話してください」の2行として表示します。`/api/photo` に送る写真の JPEG は、送る前に大きさを確かめます（1,032,192 バイト。`frontend/src/api.ts` の `MAX_UPLOAD_BYTES`。[8. POST /api/photo](#8-post-apiphoto)）。
 
 JSON の request body は、表にないフィールド（例：`/api/tts` の `speed` や `instructions`）があるとき、または 1つ目の JSON の値の後ろに別の値があるときに、400 `invalid_request` になります。`/api/interpret` の `myLanguage` と `theirLanguage` の JSON も同じです。
 
@@ -197,13 +197,13 @@ Response:
 | Request Content-Type | `multipart/form-data` |
 | Response Content-Type | `application/json` |
 
-Backend は body を `http.MaxBytesReader` で 1.5 MiB に制限してから、`r.ParseMultipartForm` で request を parse します。メモリに置く上限も 1.5 MiB です。
+Backend は body を `http.MaxBytesReader` で 2 MiB に制限してから、`r.ParseMultipartForm` で request を parse します。メモリに置く上限も 2 MiB です。
 
 Request form fields:
 
 | Field | Type | 必須 | 内容 |
 | --- | --- | --- | --- |
-| `audio` | file | yes | 録音音声。1 MiB まで。Frontend はファイル名を `recording.webm`、`recording.mp4`、`recording.ogg` のいずれかにして送る |
+| `audio` | file | yes | 録音音声。44 バイトの見出しの付いた WAV（PCM、16kHz、モノラル、16ビット）だけを受け取る。音の部分は 60 秒分（1,920,000 バイト）まで。見出しに書かれた長さと速さは使わず、OpenAI には Backend が作った見出しを付け直して送る。`transcript` があるときは空でもよい |
 | `myLanguage` | string | yes | 話者側の言語。`{"id","label"}` 形式の JSON 文字列（1 KiB まで）。`id` は対応言語のどれか（[言語の指定](#言語の指定)）。`label` は使わない |
 | `theirLanguage` | string | yes | 相手側の言語。`{"id","label"}` 形式の JSON 文字列（1 KiB まで）。`id` は対応言語のどれかで、`myLanguage.id` と異なる。`label` は使わない |
 | `speaker` | string | 条件付き | 話者の言語 ID。`transcript` がある場合は必須。送る場合は `myLanguage.id` または `theirLanguage.id` に一致する必要がある |
@@ -213,7 +213,7 @@ Request 例（`curl`）:
 
 ```bash
 curl -s http://localhost:8080/api/interpret \
-  -F "audio=@recording.webm" \
+  -F "audio=@recording.wav" \
   -F 'myLanguage={"id":"ja","label":"Japanese"}' \
   -F 'theirLanguage={"id":"en","label":"English"}' \
   -F "speaker=ja" \
@@ -545,10 +545,11 @@ Backend は出力を次のとおり確かめ、どれかに当てはまれば 50
 | --- | --- | --- |
 | `POST` 以外 | 405 | `method not allowed` |
 | `OPENAI_API_KEY` 未設定 | 500 | `{"error":"service unavailable","code":"internal_error"}` |
-| body が 1.5 MiB を超える | 413 | `{"error":"request body too large","code":"input_too_large"}` |
+| body が 2 MiB を超える | 413 | `{"error":"request body too large","code":"input_too_large"}` |
 | multipart form の parse 失敗 | 400 | `{"error":"invalid multipart form","code":"invalid_request"}` |
 | `audio` がない | 400 | `{"error":"audio is required","code":"invalid_request"}` |
-| `audio` が 1 MiB を超える | 413 | `{"error":"request body too large","code":"input_too_large"}` |
+| `audio` が 1,920,044 バイトを超える | 413 | `{"error":"request body too large","code":"input_too_large"}` |
+| `audio` が決めた形の WAV でない、または `transcript` がないのに空 | 400 | `{"error":"audio must be 16-bit mono PCM WAV","code":"invalid_request"}` |
 | 音声データの読み込み失敗 | 500 | `{"error":"failed to read audio","code":"internal_error"}` |
 | `audio` 以外のフィールドが上限（`transcript` は 4 KiB、それ以外は 1 KiB）を超える | 413 | `{"error":"request body too large","code":"input_too_large"}` |
 | `myLanguage` の JSON が不正（未知のフィールドを含む）、または `id` が空 | 400 | `{"error":"invalid myLanguage","code":"invalid_request"}` |

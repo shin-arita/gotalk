@@ -1115,7 +1115,6 @@ describe('InterpreterPage TTS length limit', () => {
 
 describe('InterpreterPage /api/interpret 413 (recording too long)', () => {
   const TOO_LONG = jaEn('recording_too_long')
-  const LIMIT = 1_032_192
 
   // nginx の client_max_body_size を超えたときの応答（本文は HTML で、JSON として読めない）
   function makeNginx413Response(): Response {
@@ -1126,21 +1125,6 @@ describe('InterpreterPage /api/interpret 413 (recording too long)', () => {
       json: () => Promise.reject(new SyntaxError('Unexpected token < in JSON')),
       text: () => Promise.resolve('<html><head><title>413 Request Entity Too Large</title></head><body><center><h1>413 Request Entity Too Large</h1></center><hr><center>nginx</center></body></html>'),
     } as unknown as Response
-  }
-
-  // size バイトの録音で国旗をタップして録音し、止めて /api/interpret を呼ぶ
-  async function renderAndInterpretWithSize(size: number) {
-    mockRecorder = undefined
-    setupMediaRecorderMock()
-    setupGetUserMediaMock()
-    renderPage([ja, en])
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Japaneseで話す' }))
-    })
-    act(() => { mockRecorder!.ondataavailable?.({ data: new Blob([new Uint8Array(size)]) }) })
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Japaneseの録音を停止' }))
-    })
   }
 
   // エラーを表示した後の画面の状態
@@ -1191,23 +1175,6 @@ describe('InterpreterPage /api/interpret 413 (recording too long)', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(jaEn('generic_error')))
   })
 
-  it('sends a recording of exactly the limit (1,032,192 bytes)', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(makeOkResponse(makeInterpretResponse()))
-    await renderAndInterpretWithSize(LIMIT)
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
-    const [url, options] = fetchMock.mock.calls[0]
-    expect(url).toBe('/api/interpret')
-    expect(((options as RequestInit).body as FormData).get('audio')).toHaveProperty('size', LIMIT)
-    expect(screen.queryByText(TOO_LONG)).not.toBeInTheDocument()
-  })
-
-  it('does not send a recording one byte over the limit and shows the recording message', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch')
-    await renderAndInterpretWithSize(LIMIT + 1)
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(TOO_LONG))
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
-
   it('keeps the existing message for a 413 from /api/translate', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
     fetchMock.mockResolvedValueOnce(makeOkResponse(makeInterpretResponse()))
@@ -1244,14 +1211,6 @@ describe('InterpreterPage /api/interpret 413 (recording too long)', () => {
     await renderAndInterpret()
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(TOO_LONG))
     expect({ ...screenState(), alert: null }).toEqual(base)
-    cleanup()
-    vi.restoreAllMocks()
-
-    const fetchMock = vi.spyOn(globalThis, 'fetch')
-    await renderAndInterpretWithSize(LIMIT + 1)
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(TOO_LONG))
-    expect({ ...screenState(), alert: null }).toEqual(base)
-    expect(fetchMock).not.toHaveBeenCalled()
 
     // 基準の状態：録音していない、両方の国旗が押せる、読み上げボタンがない、翻訳カードがあり処理中でない、履歴がない
     expect(base).toEqual({
@@ -1278,7 +1237,7 @@ describe('InterpreterPage messages in the two selected languages', () => {
   })
 
   // langs[0] の国旗をタップして録音し、止めて /api/interpret を呼ぶ
-  async function interpretWith(langs: Language[], size = MIN_INTERPRET_AUDIO_BYTES) {
+  async function interpretWith(langs: Language[]) {
     mockRecorder = undefined
     setupMediaRecorderMock()
     setupGetUserMediaMock()
@@ -1286,7 +1245,7 @@ describe('InterpreterPage messages in the two selected languages', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: `${langs[0].label}で話す` }))
     })
-    act(() => { mockRecorder!.ondataavailable?.({ data: new Blob([new Uint8Array(size)]) }) })
+    act(() => { mockRecorder!.ondataavailable?.({ data: new Blob([AUDIO_DATA]) }) })
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: `${langs[0].label}の録音を停止` }))
     })
@@ -1351,17 +1310,10 @@ describe('InterpreterPage messages in the two selected languages', () => {
     await waitFor(() => expect(alertText()).toBe(twoLanguages('tts_too_long', 'ko', 'en')))
   })
 
-  it('recording_too_long (the /api/interpret 413 and the check before sending)', async () => {
+  it('recording_too_long (the /api/interpret 413)', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(makeErrorResponse(413, { error: 'x', code: 'input_too_large' }))
     await interpretWith([th, vi_])
     await waitFor(() => expect(alertText()).toBe(twoLanguages('recording_too_long', 'th', 'vi')))
-    cleanup()
-    vi.restoreAllMocks()
-
-    const fetchMock = vi.spyOn(globalThis, 'fetch')
-    await interpretWith([th, vi_], 1_032_193)
-    await waitFor(() => expect(alertText()).toBe(twoLanguages('recording_too_long', 'th', 'vi')))
-    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('microphone_denied', async () => {
@@ -1553,14 +1505,6 @@ describe('InterpreterPage messages in the two selected languages', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: '発声する' })).not.toBeDisabled())
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
       expect(warn.mock.calls).toEqual([['[GoTalk] API error', { endpoint: '/api/tts', status: 502, reason: 'invalid' }]])
-    })
-
-    it('logs the size check before sending', async () => {
-      const warn = vi.mocked(console.warn)
-      vi.spyOn(globalThis, 'fetch')
-      await interpretWith([ja, en], 1_032_193)
-      await waitFor(() => expect(alertText()).toBe(jaEn('recording_too_long')))
-      expect(warn).toHaveBeenCalledWith('[GoTalk] API error', { endpoint: '/api/interpret', status: null, reason: 'recording_too_large_before_send' })
     })
   })
 

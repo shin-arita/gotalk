@@ -331,8 +331,8 @@ func buildInterpretRaw(t *testing.T, fields [][2]string) *http.Request {
 	t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
-	part, _ := mw.CreateFormFile("audio", "recording.webm")
-	part.Write([]byte("audio"))
+	part, _ := mw.CreateFormFile("audio", "recording.wav")
+	part.Write(testRecording)
 	for _, kv := range fields {
 		mw.WriteField(kv[0], kv[1])
 	}
@@ -359,7 +359,7 @@ func TestInterpret_LanguageValidation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			failOnOpenAICall(t)
 			rec := httptest.NewRecorder()
-			interpretHandler(rec, buildInterpret(t, []byte("audio"), f))
+			interpretHandler(rec, buildInterpret(t, testRecording, f))
 			assertErrorCode(t, rec, http.StatusBadRequest, codeInvalidRequest)
 		})
 	}
@@ -381,7 +381,7 @@ func TestInterpret_ClientLabelsAreIgnored(t *testing.T) {
 				m = newRecordingMock(t, openAITextResponse("こんにちは"), openAITextResponse("hello"))
 			}
 			rec := httptest.NewRecorder()
-			interpretHandler(rec, buildInterpret(t, []byte("audio"), fields))
+			interpretHandler(rec, buildInterpret(t, testRecording, fields))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 			}

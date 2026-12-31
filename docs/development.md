@@ -192,14 +192,14 @@ curl -s http://localhost:8080/api/translate \
 
 ```bash
 curl -s http://localhost:8080/api/interpret \
-  -F "audio=@recording.webm" \
+  -F "audio=@recording.wav" \
   -F 'myLanguage={"id":"ja","label":"Japanese"}' \
   -F 'theirLanguage={"id":"en","label":"English"}' \
   -F "speaker=ja" \
   -F "transcript=こんにちは"
 ```
 
-`transcript` を付けない場合は、Backend が `audio` の音声を OpenAI の音声文字起こし API に送り、言語判定と文字起こしを行ってから翻訳します。`audio` は `transcript` の有無にかかわらず必須です。
+`transcript` を付けない場合は、Backend が `audio` の音声を OpenAI の音声文字起こし API に送り、言語判定と文字起こしを行ってから翻訳します。`audio` は 16kHz・モノラル・16ビットの WAV で送ります（`ffmpeg -i 録音 -ac 1 -ar 16000 -fflags +bitexact -flags:a +bitexact recording.wav` で作れます）。`transcript` を付けた場合は空のファイルでもかまいません。
 
 `OPENAI_API_KEY` が未設定の場合、確定翻訳 API は `service unavailable` を返します。
 

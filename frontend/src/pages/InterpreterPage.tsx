@@ -5,6 +5,7 @@ import { API_TIMEOUT_MS, ApiError, MAX_UPLOAD_BYTES, MIN_INTERPRET_AUDIO_BYTES, 
 import { getLocalizedMessage } from '../messages'
 import type { MessageKey } from '../messages'
 import { declarePlayAndRecord } from '../audio/audioSessionType'
+import { recordingToWav } from '../audio/wav'
 import { useKeptAudioSession } from '../hooks/useKeptAudioSession'
 import type { AudioSessionAbortReason, AudioSessionStartFailure } from '../hooks/useKeptAudioSession'
 import DiagnosticsPanel from './DiagnosticsPanel'
@@ -248,6 +249,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
     },
     // 声の大きさは画面に出さない（セッションは今までどおり測り、診断に残す）
     onLevel: () => {},
+    onTimeLimit: () => stopRecording(),
     onRecordingStopped: (blob) => handleRecordingStopped(blob),
     onRecorderError: () => handleRecorderError(),
     isRecordingStatus: () => statusRef.current === 'recording',
@@ -324,29 +326,34 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
     changeStatus('processing')
     setErrorMessage('')
 
-    const mimeType = audioBlob.type || 'audio/webm'
-    const ext = mimeType.includes('mp4') ? 'mp4' : mimeType.includes('ogg') ? 'ogg' : 'webm'
-
     const speakerLang = recordingLangRef.current ?? selectedLanguages[0]
     const otherLang = speakerLang.id === selectedLanguages[0].id ? selectedLanguages[1] : selectedLanguages[0]
     setProcessingLangs([speakerLang.id, otherLang.id])
 
     const formData = new FormData()
-    formData.append('audio', audioBlob, `recording.${ext}`)
     formData.append('myLanguage', JSON.stringify({ id: speakerLang.id, label: speakerLang.label }))
     formData.append('theirLanguage', JSON.stringify({ id: otherLang.id, label: otherLang.label }))
     formData.append('speaker', speakerLang.id)
     // Web Speech API のテキストがあれば送信 → バックエンドが 文字起こしをスキップして翻訳に使用
-    if (hasLiveTranscriptRef.current && recognizedTextRef.current) {
-      formData.append('transcript', recognizedTextRef.current)
-    }
+    const transcript = hasLiveTranscriptRef.current ? recognizedTextRef.current : ''
+    if (transcript) formData.append('transcript', transcript)
 
     const { id, controller } = beginRequest()
-    const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS.interpret)
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      // 明らかに大きい録音は送らない（nginx の 413 になるため。MAX_UPLOAD_BYTES を参照）
-      if (audioBlob.size > MAX_UPLOAD_BYTES) throw new ApiError('recording_too_long', '/api/interpret', null, 'recording_too_large_before_send')
+      // 文字があるときは録音を使わないので、空のファイルを送る（圧縮しない形は大きいため）
+      let wav = new Blob([], { type: 'audio/wav' })
+      if (!transcript) {
+        try {
+          wav = await recordingToWav(audioBlob)
+        } catch {
+          throw new ApiError('recording_failed', '/api/interpret', null, 'recording_decode_failed')
+        }
+        if (!isActiveRequest(id)) return
+      }
+      formData.append('audio', wav, 'recording.wav')
 
+      timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS.interpret)
       const res = await fetch('/api/interpret', { method: 'POST', body: formData, signal: controller.signal })
       if (!isActiveRequest(id)) return
 
@@ -472,7 +479,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
         jpeg = await canvasToJpeg(canvas, PHOTO_JPEG_RETRY_QUALITY)
         if (!isActiveRequest(id)) return
       }
-      // 品質を下げても大きすぎる写真は送らない（nginx の 413 になるため。MAX_UPLOAD_BYTES を参照）
+      // 品質を下げても大きすぎる写真は送らない（Backend の 413 になるため。MAX_UPLOAD_BYTES を参照）
       if (jpeg.size > MAX_UPLOAD_BYTES) {
         showMessage('photo_too_large')
         changeStatus('idle')

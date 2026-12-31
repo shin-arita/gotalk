@@ -278,7 +278,7 @@ func TestDailyQuota_Handlers(t *testing.T) {
 		}{
 			{"translate", translateReq()},
 			{"tts", httptest.NewRequest(http.MethodPost, "/api/tts", strings.NewReader(`{"text":"hello"}`))},
-			{"interpret", buildInterpret(t, []byte("audio"), map[string]string{"myLanguage": jaLang, "theirLanguage": enLang})},
+			{"interpret", buildInterpret(t, testRecording, map[string]string{"myLanguage": jaLang, "theirLanguage": enLang})},
 			{"photo", buildPhoto(t, testImage(t, "jpeg"), "["+enLang+","+jaLang+"]")},
 		} {
 			s := testSettings(t)
