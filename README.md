@@ -132,16 +132,16 @@ flowchart LR
 - HTTPS での公開
 - Uptime Kuma による公開環境の監視
 - Discord Webhook による障害通知
-- 本番 VPS 設定の毎日バックアップ
+- サーバーは空の状態から組み立て直せる形にし、控えを取らない
 - OpenAI の利用料を守るための入力の上限、1リクエストあたりの OpenAI の呼び出しの回数の上限、処理の timeout とキャンセル
 
 インフラ構成の詳細は [docs/infrastructure.md](docs/infrastructure.md) を参照してください。
 
 ### Backup
 
-GoTalk は本番 VPS 設定を毎日バックアップしています。バックアップはローカルに 14 世代保持し、Google Drive にも退避しています。
+GoTalk は利用者のデータを持たないので、サーバーの控えは取りません。壊れたときは、リポジトリと新しい鍵で空の状態から組み立てます。
 
-詳細は [docs/backup.md](docs/backup.md) を参照してください。
+詳細は [docs/backup.md](docs/backup.md) と [docs/server-setup.md](docs/server-setup.md) を参照してください。
 
 ## Monitoring
 
@@ -150,7 +150,7 @@ GoTalk では、公開環境の死活監視と障害通知のために Uptime Ku
 監視対象:
 
 - HTTPS エンドポイント: `https://gotalk.chiemaru.com`
-- SSH ポート: `49.212.204.161:22`
+- SSH ポート
 - SSL 証明書有効期限
 
 通知:
@@ -180,6 +180,7 @@ GoTalk では、公開環境の死活監視と障害通知のために Uptime Ku
 - [テスト](docs/testing.md)
 - [CI/CD](docs/ci-cd.md)
 - [インフラ構成](docs/infrastructure.md)
+- [サーバーの組み立て](docs/server-setup.md)
 - [バックアップ](docs/backup.md)
 - [レート制限と CORS の設計](docs/rate-limit-design.md)
 

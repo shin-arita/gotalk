@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# サーバーの nginx の設定を、本物の nginx（コンテナ）で動かして確かめる。docker が要る。外にはつながない
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+image="${NGINX_IMAGE:-nginx:1.28-alpine}"
+work=$(mktemp -d)
+name="gotalk-nginx-test-$$"
+trap 'docker rm -f "$name" >/dev/null 2>&1; rm -rf "$work"' EXIT
+chmod 755 "$work"
+
+mkdir -p "$work/conf.d" "$work/acme/.well-known/acme-challenge"
+echo token >"$work/acme/.well-known/acme-challenge/x"
+# shellcheck source=deploy/server/setup.sh
+. "$root/deploy/server/setup.sh"
+set +Eeu
+PRODUCTION_DOMAIN=app.example.com STAGING_DOMAIN=staging.example.com
+for file in http https; do render "nginx/$file.conf" >"$work/conf.d/gotalk-$file.conf"; done
+cp "$root/deploy/test/nginx/upstream.conf" "$work/conf.d/"
+for domain in "$PRODUCTION_DOMAIN" "$STAGING_DOMAIN"; do
+  mkdir -p "$work/live/$domain"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$domain" \
+    -keyout "$work/live/$domain/privkey.pem" -out "$work/live/$domain/fullchain.pem" 2>/dev/null
+done
+chmod -R a+rX "$work"
+
+docker run -d --name "$name" -v "$work/conf.d:/etc/nginx/conf.d:ro" -v "$root/deploy/server/nginx/tls.conf:/etc/nginx/snippets/gotalk-tls.conf:ro" \
+  -v "$work/live:/etc/letsencrypt/live:ro" \
+  -v "$work/acme:/var/www/gotalk-acme:ro" "$image" >/dev/null || exit 1
+failed=0
+# 右側は「*」を使える形で比べる
+# shellcheck disable=SC2053
+expect() { if [[ "$2" = $3 ]]; then echo "OK $1"; else echo "NG $1: $2"; failed=1; fi; }
+
+sleep 1
+syntax=$(docker exec "$name" nginx -t 2>&1)
+expect "文法の検査が通る" "$syntax" "*test is successful*"
+expect "警告がない" "$(grep -c warn <<<"$syntax")" 0
+ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
+gateway=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$name")
+get() {
+  local host="$1" path="$2"; shift 2
+  curl -sk --noproxy "$host" -m 20 --resolve "$host:443:$ip" --resolve "$host:80:$ip" "$@" "https://$host$path"
+}
+app="$PRODUCTION_DOMAIN"
+fake=(-H 'X-Real-IP: 203.0.113.9' -H 'X-Real-IP: 203.0.113.10' -H 'X-Forwarded-For: 203.0.113.9')
+
+expect "画面に届く" "$(get "$app" /)" "frontend *"
+for path in / /api/translate /api/interpret; do
+  expect "$path: 外から来た X-Real-IP を捨てて付け直す" "$(get "$app" "$path" "${fake[@]}")" "* real=\[$gateway\] forwarded=\[$gateway\] *"
+done
+expect "/api/ の道の名前を変えない" "$(get "$app" '/api/tts?a=1')" "backend *uri=\[/api/tts?a=1\]*"
+
+code() { get "$@" -o /dev/null -w '%{http_code}'; }
+truncate -s 2621440 "$work/2.5m"; truncate -s 3145729 "$work/3m1"; truncate -s 2097153 "$work/2m1"
+expect "/api/interpret: 2.5 MiB は nginx を通る" "$(code "$app" /api/interpret --data-binary "@$work/2.5m")" 200
+expect "/api/interpret: 3 MiB を超えると nginx が断る" "$(code "$app" /api/interpret --data-binary "@$work/3m1")" 413
+expect "ほかの /api/: 2 MiB を超えると nginx が断る" "$(code "$app" /api/photo --data-binary "@$work/2m1")" 413
+
+for path in / /api/translate; do expect "ステージングは見せない: $path" "$(code "$STAGING_DOMAIN" "$path")" 403; done
+expect "知らない名前は切る" "$(code other.example.com /; :)" 000
+plain() { curl -s --noproxy "$ip" -m 10 -H "Host: $1" "http://$ip$2" "${@:3}"; }
+expect "HTTP は HTTPS に送る" "$(plain "$app" '/a?b' -o /dev/null -w '%{http_code} %{redirect_url}')" "301 https://$app/a?b"
+expect "証明書の確認には HTTP で答える" "$(plain "$app" /.well-known/acme-challenge/x)" token
+expect "HTTP でも知らない名前は切る" "$(plain other.example.com / -o /dev/null -w '%{http_code}')" 000
+exit "$failed"

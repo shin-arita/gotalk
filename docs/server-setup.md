@@ -1,0 +1,95 @@
+# サーバーの組み立て
+
+初期化したばかりのサーバーを、リポジトリの `deploy/server/` だけで GoTalk のサーバーに組み立てる手順です。前のサーバーの設定、証明書、鍵、`.env`、スクリプトは1つも写しません。
+
+## 1. できあがる形
+
+| もの | 決まり |
+| --- | --- |
+| OS | サーバーの会社の標準の一覧から選べる、サポート中のいちばん新しい Ubuntu LTS |
+| 外から届く口 | SSH（22）、80、443 だけ。ufw と、サーバーの会社のパケットフィルターの両方で絞る |
+| SSH | 鍵だけ。パスワードと root では入れない。使える鍵は `/etc/ssh/gotalk-keys/` にあるものだけで、足せるのは root だけ（各自の `~/.ssh/authorized_keys` は読まない） |
+| 安全の更新 | Ubuntu と Docker の更新を毎日自動で入れ、再起動が要るときは朝4時に再起動する |
+| HTTPS | nginx。証明書は Let's Encrypt から新しく取り、自動で更新する |
+| 見張り | Uptime Kuma。`127.0.0.1:3001` だけ |
+
+本番・ステージング・見張りは、サーバーの利用者から分けます。
+
+| 利用者 | 使うもの | 入り方 |
+| --- | --- | --- |
+| `gotalk-production` | `~/gotalk-production`、自分だけの Docker | 本番の反映用の鍵 |
+| `gotalk-staging` | `~/gotalk-staging`、自分だけの Docker | ステージングの反映用の鍵 |
+| `uptime-kuma` | 自分だけの Docker | 入れない |
+| 人（`ADMIN_USER`） | sudo | 人の鍵 |
+
+Docker は、利用者ごとに root でない形（rootless）で動かします。root で動く Docker は使いません。root の Docker を使える利用者は、サーバーのどのファイルにも触れるので、ステージングの鍵で本番に触れてしまうためです。
+
+反映用の利用者は、サーバーの中から `127.0.0.1` の口には届きます。ステージングの鍵で本番のファイルやコンテナは変えられませんが、本番の API を呼ぶことはできます（1日の枠などの制限は同じようにかかります）。
+
+## 2. 組み立てる
+
+始める前に、次を用意します。
+
+- 初期化が済んだサーバーと、サーバーの会社のパケットフィルターで SSH・80・443 だけを開けた状態
+- 本番とステージングのドメインの向き先が、そのサーバーになっていること
+- 新しく作った ed25519 の鍵を3組（人、本番の反映、ステージングの反映）。サーバーに渡すのは公開鍵だけ
+
+1. 確かめた main のコミットの `deploy/` を、手元からサーバーに送ります。
+
+   ```bash
+   git archive <コミット> deploy | ssh <人の利用者>@<サーバー> 'mkdir gotalk-setup && tar -x -C gotalk-setup'
+   ```
+
+2. サーバーの上で `deploy/server/settings.example` を `~/settings` に写し、ドメインと公開鍵を書きます。このファイルはリポジトリに入れません。
+3. 組み立てます。途中で止まったら、出た理由を直して、同じ命令をもう一度実行します。
+
+   ```bash
+   cd ~/gotalk-setup && sudo bash deploy/server/setup.sh ~/settings
+   ```
+
+4. **今の接続を切らずに**、別の画面から人の鍵で入れることを確かめます。入れないときは、残してある接続か、サーバーの会社のコンソールで直します。
+5. サーバーの外から、SSH・80・443 のほかの口に届かないことを確かめます。
+
+今の状態は、いつでも次の命令で確かめられます。
+
+```bash
+sudo bash deploy/server/setup.sh --check
+```
+
+## 3. OpenAI のキーを入れる
+
+本番とステージングで別のキーを使います。キーは画面にも命令の履歴にも残しません。`production` を `staging` に変えて、2回行います。
+
+```bash
+e=production
+read -rsp 'OpenAI のキー: ' key; echo
+printf 'OPENAI_API_KEY=%s\n' "$key" | sudo -u gotalk-$e sh -c "umask 077; cat > /home/gotalk-$e/gotalk-$e/.env"
+unset key
+sudo -iu gotalk-$e bash -s accept $e < deploy/cd/server-deploy.sh
+```
+
+最後の命令は、今のフォルダの中身を正しいものとして記録します（[ci-cd.md の「サーバーのフォルダ」](ci-cd.md#サーバーのフォルダ)）。`.env` を変えたら、もう一度実行します。
+
+このあとの GitHub の鍵の設定と反映は [ci-cd.md の「3. CD」](ci-cd.md#3-cd) のとおりです。接続先の利用者は `gotalk-production` と `gotalk-staging` です。
+
+## 4. ふだんの操作
+
+ステージングは確かめるときだけ動かします。Docker ごと止めると、メモリも空きます。サーバーの再起動の後は、止まったままになります。
+
+```bash
+sudo systemctl --user -M gotalk-staging@ stop docker     # 止める
+sudo systemctl --user -M gotalk-staging@ start docker    # 動かす（反映の前にも要る）
+sudo -iu gotalk-production docker ps                     # 本番のコンテナを見る
+```
+
+見張りの画面は、手元で次を実行してから `http://127.0.0.1:3001` を開きます。最初に開いたときに、管理用の合言葉を決めます。
+
+```bash
+ssh -N -L 3001:127.0.0.1:3001 <人の利用者>@<サーバー>
+```
+
+ステージングの画面は、合言葉と期限付きの印ができるまで、nginx が誰にも見せません（403）。
+
+## 5. テスト
+
+`deploy/test/nginx.sh` が、nginx の設定を本物の nginx で動かし、文法、`X-Real-IP` の付け直し、大きさの上限を確かめます。Docker が要ります。CI でも動きます。

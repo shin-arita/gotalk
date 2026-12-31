@@ -1,0 +1,12 @@
+# 見張り。外には出さず、見るときは SSH で 127.0.0.1:3001 につなぐ
+name: uptime-kuma
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:2.5.14-slim-rootless
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - data:/app/data
+volumes:
+  data:
