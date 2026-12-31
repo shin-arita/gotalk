@@ -154,6 +154,7 @@ setup_nginx() {
       fail "$domain の証明書を取れませんでした。ドメインの向き先を確かめて、もう一度実行してください"
   done
   install -m 644 "$here/nginx/tls.conf" /etc/nginx/snippets/gotalk-tls.conf
+  install -m 644 "$here/nginx/proxy.conf" /etc/nginx/snippets/gotalk-proxy.conf
   render nginx/https.conf >/etc/nginx/conf.d/gotalk-https.conf
   nginx -t
   systemctl reload nginx

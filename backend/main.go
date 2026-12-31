@@ -863,7 +863,11 @@ func main() {
 	if err := checkPricedModels(); err != nil {
 		log.Fatalf("invalid settings: %v", err)
 	}
-	srv := newServer(":8080", newMux(newLimiter(settings, time.Now)))
+	gate, err := newStagingGate(time.Now)
+	if err != nil {
+		log.Fatalf("invalid settings: %v", err)
+	}
+	srv := newServer(":8080", gate.wrap(newMux(newLimiter(settings, time.Now))))
 	log.Println("Starting server on :8080")
 	if err := runServer(ctx, srv, srv.ListenAndServe, shutdownTimeout); err != nil {
 		log.Fatal(err)

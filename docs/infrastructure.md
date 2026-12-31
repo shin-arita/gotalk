@@ -116,6 +116,7 @@ VPS の上で `git pull` や `docker compose build` をしないでください�
 | 環境変数 | 設定箇所 | 用途 | 未設定時 |
 | --- | --- | --- | --- |
 | `OPENAI_API_KEY` | Compose が `backend`、`backend-dev` に `${OPENAI_API_KEY}` を渡す | Backend から OpenAI API を呼び出すための API key | `/api/tts`、`/api/interpret` は HTTP 500 `service unavailable`、`/api/translate` は HTTP 500 `translation service unavailable` を返す |
+| `APP_ENV`、`STAGING_PASSWORD` | `docker-compose.staging.yml` が `backend` に渡す | ステージングの合言葉（[server-setup.md](server-setup.md) の 5 章） | 本番として動き、合言葉を求めない |
 | `OPENAI_MODEL` | Compose が `backend`、`backend-dev` に `${OPENAI_MODEL:-gpt-6-luna}` を渡す | 翻訳とバックトランスレーションに使う model | `gpt-6-luna` |
 | `OPENAI_TRANSCRIBE_MODEL` | Compose が `backend` に渡す | `/api/interpret` の文字起こしと言語判定に使う model | `gpt-transcribe` |
 | `TTS_PROVIDER` | Compose が `backend` に渡す | 読み上げの提供元（今は `openai` だけ） | `openai` |

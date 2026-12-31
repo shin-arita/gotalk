@@ -540,6 +540,8 @@ Backend は出力を次のとおり確かめ、どれかに当てはまれば 50
 
 ## 9. エラー仕様
 
+ステージングでは、期限付きの印がない通信は、どの API でも 403 `forbidden` になります（[server-setup.md](server-setup.md) の 5 章）。
+
 ### /api/interpret
 
 | 条件 | HTTP status | Response |

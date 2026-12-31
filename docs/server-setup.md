@@ -88,8 +88,25 @@ sudo -iu gotalk-production docker ps                     # 本番のコンテナ
 ssh -N -L 3001:127.0.0.1:3001 <人の利用者>@<サーバー>
 ```
 
-ステージングの画面は、合言葉と期限付きの印ができるまで、nginx が誰にも見せません（403）。
+## 5. ステージングの合言葉
 
-## 5. テスト
+ステージングは、合言葉を知っている人だけが使えます。合言葉は、パスワード管理のアプリなどで作った **英字と数字だけの 20 文字以上** にし、ほかで使っているものを使いません。画面にも命令の履歴にも残さずに `.env` に足します。
 
-`deploy/test/nginx.sh` が、nginx の設定を本物の nginx で動かし、文法、`X-Real-IP` の付け直し、大きさの上限を確かめます。Docker が要ります。CI でも動きます。
+```bash
+read -rsp 'ステージングの合言葉: ' p; echo
+printf 'STAGING_PASSWORD=%s\n' "$p" | sudo -u gotalk-staging sh -c "cat >> /home/gotalk-staging/gotalk-staging/.env"
+unset p
+sudo -iu gotalk-staging bash -s accept staging < deploy/cd/server-deploy.sh
+```
+
+ステージングを開くと、ブラウザが名前と合言葉を聞きます。名前は何でもかまいません。
+
+- 合言葉が合うと、Backend が 12 時間の期限が付いた印（Cookie）を渡します。iPhone の Safari は画面の中からの通信に合言葉を付けないことがあるので、`/api/` は合言葉ではなく印で確かめます
+- `/api/` は、Backend が毎回、印の署名と期限を確かめます。印がない・偽物・期限切れ・ほかの環境のものは 403 で断り、OpenAI は呼びません
+- 期限が切れたら、画面を読み込み直すと新しい印を受け取ります
+- 合言葉を変えるときは、`.env` の `STAGING_PASSWORD` の行を書き換え、上の最後の命令を実行して、反映し直します。前の印は全部使えなくなります
+- 本番には、合言葉も印もありません
+
+## 6. テスト
+
+`deploy/test/nginx.sh` が、nginx の設定を本物の nginx で動かし、文法、`X-Real-IP` の付け直し、大きさの上限、ステージングの合言葉を確かめます。Docker が要ります。CI でも動きます。

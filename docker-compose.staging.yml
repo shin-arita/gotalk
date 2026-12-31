@@ -3,3 +3,7 @@ services:
     mem_limit: 256m
   backend:
     mem_limit: 128m
+    environment:
+      # 合言葉（20文字以上）がないと起動しない。期限付きの印は backend/staging.go が作って確かめる
+      - APP_ENV=staging
+      - STAGING_PASSWORD=${STAGING_PASSWORD:?}

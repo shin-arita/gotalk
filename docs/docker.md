@@ -84,11 +84,14 @@ services:
     mem_limit: 256m
   backend:
     mem_limit: 128m
+    environment:
+      - APP_ENV=staging
+      - STAGING_PASSWORD=${STAGING_PASSWORD:?}
 ```
 
-ステージングは本番と同じ VPS で動かすため、ステージングのコンテナが使うメモリに上限を付けます。
+ステージングは本番と同じ VPS で動かすため、ステージングのコンテナが使うメモリに上限を付けます。`APP_ENV=staging` のとき、Backend は合言葉から作った期限付きの印がない `/api/` を断ります（[server-setup.md の「5. ステージングの合言葉」](server-setup.md#5-ステージングの合言葉)）。合言葉がないと、CD は反映の前に止まります。
 
-CD がステージングに反映するときに、`docker-compose.yml` に重ねます。プロジェクトの名前、コンテナの名前、ポートは CD が渡します。ステージングの `.env` には、`OPENAI_API_KEY`（ステージング専用のキー）と、要るときだけ `OPENAI_MODEL` を書きます。
+CD がステージングに反映するときに、`docker-compose.yml` に重ねます。プロジェクトの名前、コンテナの名前、ポートは CD が渡します。ステージングの `.env` には、`OPENAI_API_KEY`（ステージング専用のキー）と `STAGING_PASSWORD`（20 文字以上の合言葉）と、要るときだけ `OPENAI_MODEL` を書きます。
 
 ### 3.3 反映の override（`deploy/compose.release.yml`）
 
