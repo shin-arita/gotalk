@@ -12,6 +12,16 @@ keys=/etc/ssh/gotalk-keys
 say() { echo "== $*"; }
 fail() { echo "エラー: $*" >&2; exit 1; }
 
+# 公開してよい種類のファイルだけか。隠しファイル、リンク、読めない名前のものがあれば止める
+check_pages() {
+  local odd
+  [ ! -L "$1" ] || fail "pages/ がリンクです。本物のフォルダにしてください"
+  [ -f "$1/index.html" ] || fail "設定のファイルの隣の pages/ に index.html がありません"
+  odd=$(cd "$1" && find . -mindepth 1 -regextype posix-extended ! \( -type d -regex '(\./)?([A-Za-z0-9_-]+/?)+' \) \
+    ! \( -type f -regex '\./([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(html|css|png|jpg|svg|ico|txt)' \) | head -3)
+  [ -z "$odd" ] || fail "pages/ に、公開しない種類のファイルがあります: $odd"
+}
+
 load_settings() {
   local name value file="$1"
   [ -f "$file" ] || fail "設定のファイルがありません"
@@ -21,10 +31,16 @@ load_settings() {
     [ -n "$value" ] || fail "$name が空です"
     printf -v "$name" '%s' "$value"
   done
-  for value in "$PRODUCTION_DOMAIN" "$STAGING_DOMAIN"; do
+  PAGES_DOMAIN=$(sed -n 's/^PAGES_DOMAIN=//p' "$file" | tail -1)
+  for value in "$PRODUCTION_DOMAIN" "$STAGING_DOMAIN" ${PAGES_DOMAIN:+"$PAGES_DOMAIN"}; do
     [[ "$value" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || fail "ドメインの書き方が正しくありません"
   done
   [ "$PRODUCTION_DOMAIN" != "$STAGING_DOMAIN" ] || fail "本番とステージングのドメインが同じです"
+  [ "$PAGES_DOMAIN" != "$PRODUCTION_DOMAIN" ] && [ "$PAGES_DOMAIN" != "$STAGING_DOMAIN" ] || fail "PAGES_DOMAIN は GoTalk と別のドメインにしてください"
+  if [ -n "$PAGES_DOMAIN" ]; then
+    pages=$(cd "$(dirname "$file")" && pwd)/pages
+    check_pages "$pages"
+  fi
   [[ "$ADMIN_USER" =~ ^[a-z][a-z0-9_-]*$ && "$ADMIN_USER" != root && "$ADMIN_USER" != gotalk-* && "$ADMIN_USER" != uptime-kuma ]] ||
     fail "ADMIN_USER が正しくありません"
   for value in "$ADMIN_PUBLIC_KEY" "$PRODUCTION_PUBLIC_KEY" "$STAGING_PUBLIC_KEY"; do
@@ -36,7 +52,7 @@ load_settings() {
 }
 
 render() {
-  local options=(-e "s/@PRODUCTION_DOMAIN@/$PRODUCTION_DOMAIN/g" -e "s/@STAGING_DOMAIN@/$STAGING_DOMAIN/g" -e "s/@ADMIN_USER@/${ADMIN_USER:-}/g")
+  local options=(-e "s/@PRODUCTION_DOMAIN@/$PRODUCTION_DOMAIN/g" -e "s/@STAGING_DOMAIN@/$STAGING_DOMAIN/g" -e "s/@PAGES_DOMAIN@/${PAGES_DOMAIN:-}/g" -e "s/@ADMIN_USER@/${ADMIN_USER:-}/g")
   # IPv6 の無いサーバーでは、IPv6 で待つ行があると nginx が起動しない
   [ -e /proc/net/if_inet6 ] || options+=(-e '/listen \[::\]/d')
   sed "${options[@]}" "$here/$1"
@@ -69,6 +85,20 @@ EOF
   systemctl mask docker.service docker.socket containerd.service
   apt-get update -q
   apt-get -yq install docker-ce docker-ce-cli docker-ce-rootless-extras docker-compose-plugin containerd.io
+}
+
+# メモリの小さいサーバーで、反映や OS の更新のときに足りなくならないようにする
+setup_swap() {
+  local file="${1:-/swapfile}"
+  if [ -z "$(swapon --show=NAME --noheadings)" ]; then
+    say "スワップを 2GB 作る"
+    # 途中で止まった作りかけも作り直す
+    install -m 600 /dev/null "$file"
+    fallocate -l 2G "$file"
+    mkswap "$file" >/dev/null
+    swapon "$file"
+  fi
+  if [ -f "$file" ] && ! grep -q "^$file " /etc/fstab; then echo "$file none swap sw 0 0" >>/etc/fstab; fi
 }
 
 make_user() {
@@ -139,6 +169,18 @@ setup_firewall() {
   ufw --force enable
 }
 
+setup_pages() {
+  if [ -z "$PAGES_DOMAIN" ]; then rm -f /etc/nginx/conf.d/gotalk-pages.conf; return 0; fi
+  say "動かないページを置く"
+  rm -rf /var/www/gotalk-pages.new
+  cp -R "$pages" /var/www/gotalk-pages.new
+  chown -R root:root /var/www/gotalk-pages.new
+  chmod -R u=rwX,go=rX /var/www/gotalk-pages.new
+  rm -rf /var/www/gotalk-pages
+  mv /var/www/gotalk-pages.new /var/www/gotalk-pages
+  render nginx/pages.conf >/etc/nginx/conf.d/gotalk-pages.conf
+}
+
 setup_nginx() {
   say "nginx と HTTPS の証明書"
   local domain
@@ -148,7 +190,7 @@ setup_nginx() {
   nginx -t
   systemctl enable --now nginx
   systemctl reload nginx
-  for domain in "$PRODUCTION_DOMAIN" "$STAGING_DOMAIN"; do
+  for domain in "$PRODUCTION_DOMAIN" "$STAGING_DOMAIN" ${PAGES_DOMAIN:+"$PAGES_DOMAIN"}; do
     certbot certonly --non-interactive --agree-tos --register-unsafely-without-email --keep-until-expiring \
       --webroot -w /var/www/gotalk-acme --cert-name "$domain" -d "$domain" --deploy-hook 'systemctl reload nginx' ||
       fail "$domain の証明書を取れませんでした。ドメインの向き先を確かめて、もう一度実行してください"
@@ -156,6 +198,7 @@ setup_nginx() {
   install -m 644 "$here/nginx/tls.conf" /etc/nginx/snippets/gotalk-tls.conf
   install -m 644 "$here/nginx/proxy.conf" /etc/nginx/snippets/gotalk-proxy.conf
   render nginx/https.conf >/etc/nginx/conf.d/gotalk-https.conf
+  setup_pages
   nginx -t
   systemctl reload nginx
 }
@@ -182,6 +225,8 @@ check() {
   expect "ufw が動いている" "$(ufw status | sed -n 's/^Status: //p')" active
   expect "ufw で開けた口は 22・80・443 だけ" "$(ufw status | awk '/ALLOW/ {print $1}' | sort -nu | xargs)" "22/tcp 80/tcp 443/tcp"
   expect "root の Docker が動いていない" "$(systemctl is-active docker.service || true)" inactive
+  expect "スワップがある" "$([ -n "$(swapon --show=NAME --noheadings)" ] && echo yes)" yes
+  expect "スワップが再起動の後も付く" "$(awk '$1 !~ /^#/ && $3 == "swap" {print "yes"; exit}' /etc/fstab)" yes
   expect "安全の更新が自動" "$(apt-config shell v APT::Periodic::Unattended-Upgrade)" "v='1'"
   for user in gotalk-production gotalk-staging uptime-kuma; do
     expect "$user のフォルダを、ほかの利用者が見られない" "$(stat -c %a "/home/$user")" 700
@@ -197,6 +242,7 @@ main() {
   # shellcheck source=/dev/null
   . /etc/os-release
   [[ "${ID:-}" = ubuntu && "${VERSION:-}" = *LTS* ]] || fail "Ubuntu の LTS ではありません"
+  setup_swap
   install_packages
   setup_firewall
   setup_ssh
