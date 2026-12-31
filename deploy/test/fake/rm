@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# テスト用。本物を動かした後、BREAK_AT 回目で、呼んだ処理を BREAK_SIGNAL で落とす
+name=$(basename "$0")
+code=0
+PATH="${PATH#*:}" "$name" "$@" || code=$?
+if [ -n "${BREAK_AT:-}" ]; then
+  echo "$name" >>"$FAKE/steps"
+  if [ "$(wc -l <"$FAKE/steps")" -eq "$BREAK_AT" ]; then kill -"$BREAK_SIGNAL" "$PPID"; sleep 0.1; fi
+fi
+exit "$code"

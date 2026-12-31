@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# テスト用の ssh の代わり。同じ機械で動かす
+echo "ssh $*" >>"$FAKE/calls"
+bash -c "${!#}"

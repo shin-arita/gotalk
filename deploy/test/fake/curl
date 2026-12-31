@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# テスト用の curl の代わり
+case "${!#}" in
+  */health) if [ -f "$FAKE/health" ]; then cat "$FAKE/health"; else echo '{"status":"ok"}'; fi ;;
+  *) if [ -f "$FAKE/page" ]; then cat "$FAKE/page"; else printf 200; fi ;;
+esac

@@ -4,13 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # cd-staging.yml から呼び出す。ref には deploy するコミットを渡す
-  workflow_call:
-    inputs:
-      ref:
-        description: "checkout するコミット（省略時は既定のコミット）"
-        type: string
-        required: false
 
 permissions:
   contents: read
@@ -26,8 +19,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # push と pull_request では inputs.ref が空なので、今までどおり既定のコミットを checkout する
-          ref: ${{ inputs.ref || '' }}
           persist-credentials: false
 
       - uses: actions/setup-node@v7
@@ -61,8 +52,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # push と pull_request では inputs.ref が空なので、今までどおり既定のコミットを checkout する
-          ref: ${{ inputs.ref || '' }}
           persist-credentials: false
 
       - uses: actions/setup-go@v7
@@ -88,3 +77,15 @@ jobs:
 
       - name: Build
         run: go build -o /tmp/gotalk-backend .
+
+  deploy-scripts:
+    name: Deploy scripts (test)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Test
+        run: bash deploy/test/run.sh

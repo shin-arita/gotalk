@@ -65,9 +65,9 @@ flowchart LR
 
 変えられるのは host 側のポートだけです。コンテナの中のポート（`frontend` の `5173`、`backend` の `8080`）と、`frontend` から Backend への接続先（`http://backend:8080`）は変わりません。どの値でも、ポートは host の `127.0.0.1` だけに公開します。
 
-本番の `.env` にはこの 3 つの変数を書きません（本番の `.env` は変えません）。そのため、本番のコンテナの名前は `gotalk-frontend`、`gotalk-backend`、ポートは `127.0.0.1:5173`、`127.0.0.1:8080` のままです。
+本番とステージングでは、CD がこの 3 つの変数を決めて渡します（値は [ci-cd.md の「サーバーのフォルダ」](ci-cd.md#サーバーのフォルダ) を参照）。サーバーの `.env` に書いても使われません。
 
-`frontend` と `backend` には `restart: unless-stopped` を設定しています。Docker が起動したとき（VPS の再起動の後など）や、コンテナのプロセスが終了したときに、Docker がコンテナを自動で起動します。`docker compose stop` などで止めたコンテナは、Docker が起動し直しても自動では起動しません。`backend-dev` には設定していません。
+`frontend` と `backend` には `restart: unless-stopped` を設定しています。CD で反映するときは、確かめが済むまで `no` にし、済んだら `unless-stopped` にします。Docker が起動したとき（VPS の再起動の後など）や、コンテナのプロセスが終了したときに、Docker がコンテナを自動で起動します。`docker compose stop` などで止めたコンテナは、Docker が起動し直しても自動では起動しません。`backend-dev` には設定していません。
 
 ### 3.2 ステージングの override（`docker-compose.staging.yml`）
 
@@ -83,17 +83,11 @@ services:
 
 ステージングは本番と同じ VPS で動かすため、ステージングのコンテナが使うメモリに上限を付けます。
 
-ステージングでは、`.env` に次のキーを書きます。Compose はプロジェクトの `.env` からこれらを読みます。ステージング用の `.env` のうち、秘密の値（`OPENAI_API_KEY`）はこの文書には書きません。それ以外は秘密ではないので、使う値を下の表に書きます。
+CD がステージングに反映するときに、`docker-compose.yml` に重ねます。プロジェクトの名前、コンテナの名前、ポートは CD が渡します。ステージングの `.env` には、`OPENAI_API_KEY`（ステージング専用のキー）と、要るときだけ `OPENAI_MODEL` を書きます。
 
-| キー | 値 | 意味 |
-| --- | --- | --- |
-| `COMPOSE_PROJECT_NAME` | `gotalk-staging` | Compose のプロジェクトの名前。既定のネットワーク（`gotalk-staging_default`）など、Compose が作るものの名前の頭を本番（`gotalk`）と分ける。`docker compose` の操作の対象も本番と分かれる。`frontend` と `backend` は `container_name` でコンテナの名前を明示しているため、`COMPOSE_PROJECT_NAME` だけではコンテナの名前は分かれない |
-| `COMPOSE_FILE` | `docker-compose.yml:docker-compose.staging.yml` | Compose が読むファイル。`docker-compose.yml` に `docker-compose.staging.yml` を重ねる |
-| `CONTAINER_PREFIX` | `gotalk-staging` | `container_name` で明示しているコンテナの名前の頭。コンテナの名前を `gotalk-staging-frontend`、`gotalk-staging-backend` にして、本番と分ける |
-| `FRONTEND_PORT` | `5174` | `frontend` の host 側のポート。本番の `5173` と重ならないようにする |
-| `BACKEND_PORT` | `8081` | `backend` の host 側のポート。本番の `8080` と重ならないようにする |
-| `OPENAI_API_KEY` | （秘密。文書に書かない） | ステージング専用の OpenAI の Project のキー（本番とは別のキー） |
-| `OPENAI_MODEL` | `gpt-4o-mini` | 翻訳とバックトランスレーションに使う model。本番と同じ値にする |
+### 3.3 反映の override（`deploy/compose.release.yml`）
+
+CD が本番とステージングの両方で重ねます。build とホストのフォルダのマウントを外し、ステージングで確かめたイメージだけを起動します。手元の開発では使いません。
 
 ステージングの全体の構成と deploy の手順は、[ci-cd.md の「4. ステージング」](ci-cd.md#4-ステージング) を参照してください。
 
