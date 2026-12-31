@@ -43,7 +43,7 @@ func jsonString(s string) string {
 }
 
 func openAITextResponse(text string) string {
-	return fmt.Sprintf(`{"status":"completed","output":[{"content":[{"type":"text","text":%s}]}]}`, jsonString(text))
+	return fmt.Sprintf(`{"status":"completed","output":[{"content":[{"type":"output_text","text":%s}]}]}`, jsonString(text))
 }
 
 func buildInterpretRequestWithTranscript(audioData []byte, myLang, theirLang, speaker, transcript string) (*http.Request, error) {
@@ -169,65 +169,6 @@ func TestTTSHandler_OpenAINonOKStatus(t *testing.T) {
 	ttsHandler(rec, req)
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status=%d want=%d", rec.Code, http.StatusBadGateway)
-	}
-}
-
-func TestTTSHandler_Success(t *testing.T) {
-	t.Setenv("OPENAI_API_KEY", "test-key")
-	audioBytes := []byte("fake mp3 audio data")
-	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		resp := fakeHTTPResponse(http.StatusOK, string(audioBytes))
-		resp.Header.Set("Content-Type", "audio/mpeg")
-		return resp, nil
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/tts", strings.NewReader(`{"text":"hello"}`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	ttsHandler(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status=%d want=%d body=%s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	if ct := rec.Header().Get("Content-Type"); ct != "audio/mpeg" {
-		t.Fatalf("Content-Type=%q want=%q", ct, "audio/mpeg")
-	}
-	if !bytes.Equal(rec.Body.Bytes(), audioBytes) {
-		t.Fatal("unexpected audio body")
-	}
-}
-
-// ─── callOpenAITTS ───────────────────────────────────────────────────────────
-
-func TestCallOpenAITTS_Success(t *testing.T) {
-	audioBytes := []byte("fake audio data")
-	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		return fakeHTTPResponse(http.StatusOK, string(audioBytes)), nil
-	})
-	got, err := callOpenAITTS(context.Background(), "test-key", "gpt-4o-mini-tts", "marin", "hello")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, audioBytes) {
-		t.Fatal("unexpected audio data")
-	}
-}
-
-func TestCallOpenAITTS_TransportError(t *testing.T) {
-	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		return nil, fmt.Errorf("network error")
-	})
-	_, err := callOpenAITTS(context.Background(), "test-key", "gpt-4o-mini-tts", "marin", "hello")
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-}
-
-func TestCallOpenAITTS_NonOKStatus(t *testing.T) {
-	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		return fakeHTTPResponse(http.StatusUnauthorized, `{"error":"unauthorized"}`), nil
-	})
-	_, err := callOpenAITTS(context.Background(), "test-key", "gpt-4o-mini-tts", "marin", "hello")
-	if err == nil {
-		t.Fatal("expected error, got nil")
 	}
 }
 
@@ -470,7 +411,7 @@ func TestInterpretHandler_EmptyTheirLanguageID(t *testing.T) {
 	}
 }
 
-func TestInterpretHandler_WhisperLangDetectionError(t *testing.T) {
+func TestInterpretHandler_TranscriptionTransportError(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("network error")
@@ -486,10 +427,10 @@ func TestInterpretHandler_WhisperLangDetectionError(t *testing.T) {
 	}
 }
 
-func TestInterpretHandler_WhisperEmptyLang(t *testing.T) {
+func TestInterpretHandler_NoLanguageAndNoSpeaker(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		return fakeHTTPResponse(http.StatusOK, `{"language":"","text":"こんにちは"}`), nil
+		return fakeHTTPResponse(http.StatusOK, `{"languages":[],"text":"こんにちは"}`), nil
 	})
 	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
 	if err != nil {
@@ -505,7 +446,7 @@ func TestInterpretHandler_WhisperEmptyLang(t *testing.T) {
 func TestInterpretHandler_LanguageMismatch(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		return fakeHTTPResponse(http.StatusOK, `{"language":"chinese","text":"你好"}`), nil
+		return fakeHTTPResponse(http.StatusOK, `{"languages":[{"code":"zh"}],"text":"你好"}`), nil
 	})
 	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
 	if err != nil {
@@ -518,27 +459,6 @@ func TestInterpretHandler_LanguageMismatch(t *testing.T) {
 	}
 }
 
-func TestInterpretHandler_TranscriptionError(t *testing.T) {
-	t.Setenv("OPENAI_API_KEY", "test-key")
-	callCount := 0
-	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		callCount++
-		if callCount == 1 {
-			return fakeHTTPResponse(http.StatusOK, `{"language":"japanese","text":"こんにちは"}`), nil
-		}
-		return nil, fmt.Errorf("transcription error")
-	})
-	req, err := buildInterpretRequest([]byte("audio"), true, `{"id":"ja","label":"Japanese"}`, `{"id":"en","label":"English"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec := httptest.NewRecorder()
-	interpretHandler(rec, req)
-	if rec.Code != http.StatusBadGateway {
-		t.Fatalf("status=%d want=%d body=%s", rec.Code, http.StatusBadGateway, rec.Body.String())
-	}
-}
-
 func TestInterpretHandler_TranslationError(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	callCount := 0
@@ -546,9 +466,7 @@ func TestInterpretHandler_TranslationError(t *testing.T) {
 		callCount++
 		switch callCount {
 		case 1:
-			return fakeHTTPResponse(http.StatusOK, `{"language":"japanese","text":"こんにちは"}`), nil
-		case 2:
-			return fakeHTTPResponse(http.StatusOK, `{"language":"","text":"こんにちは"}`), nil
+			return fakeHTTPResponse(http.StatusOK, `{"languages":[{"code":"ja"}],"text":"こんにちは"}`), nil
 		default:
 			return nil, fmt.Errorf("openai error")
 		}
@@ -572,9 +490,7 @@ func TestInterpretHandler_InvalidTranslationJSON(t *testing.T) {
 		callCount++
 		switch callCount {
 		case 1:
-			return fakeHTTPResponse(http.StatusOK, `{"language":"japanese","text":"こんにちは"}`), nil
-		case 2:
-			return fakeHTTPResponse(http.StatusOK, `{"language":"","text":"こんにちは"}`), nil
+			return fakeHTTPResponse(http.StatusOK, `{"languages":[{"code":"ja"}],"text":"こんにちは"}`), nil
 		default:
 			return fakeHTTPResponse(http.StatusOK, openAITextResponse("not valid json")), nil
 		}
@@ -604,9 +520,7 @@ func TestInterpretHandler_Success_MyLangMatch(t *testing.T) {
 		callCount++
 		switch callCount {
 		case 1:
-			return fakeHTTPResponse(http.StatusOK, `{"language":"japanese","text":"こんにちは"}`), nil
-		case 2:
-			return fakeHTTPResponse(http.StatusOK, `{"language":"","text":"こんにちは"}`), nil
+			return fakeHTTPResponse(http.StatusOK, `{"languages":[{"code":"ja"}],"text":"こんにちは"}`), nil
 		default:
 			result := `{"translatedText":"Hello","backTranslation":"こんにちは"}`
 			return fakeHTTPResponse(http.StatusOK, openAITextResponse(result)), nil
@@ -637,9 +551,7 @@ func TestInterpretHandler_Success_TheirLangMatch(t *testing.T) {
 		callCount++
 		switch callCount {
 		case 1:
-			return fakeHTTPResponse(http.StatusOK, `{"language":"english","text":"Hello"}`), nil
-		case 2:
-			return fakeHTTPResponse(http.StatusOK, `{"language":"","text":"Hello"}`), nil
+			return fakeHTTPResponse(http.StatusOK, `{"languages":[{"code":"en"}],"text":"Hello"}`), nil
 		default:
 			result := `{"translatedText":"こんにちは","backTranslation":"Hello"}`
 			return fakeHTTPResponse(http.StatusOK, openAITextResponse(result)), nil
@@ -669,7 +581,7 @@ func TestCallOpenAI_TransportError(t *testing.T) {
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("connection refused")
 	})
-	_, err := callOpenAI(context.Background(), "test-key", "gpt-4o-mini", "hello")
+	_, err := callOpenAI(context.Background(), "test-key", "gpt-6-luna", "hello")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -679,7 +591,7 @@ func TestCallOpenAI_NonOKStatus(t *testing.T) {
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
 		return fakeHTTPResponse(http.StatusUnauthorized, `{"error":"unauthorized"}`), nil
 	})
-	_, err := callOpenAI(context.Background(), "test-key", "gpt-4o-mini", "hello")
+	_, err := callOpenAI(context.Background(), "test-key", "gpt-6-luna", "hello")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -689,7 +601,7 @@ func TestCallOpenAI_InvalidJSON(t *testing.T) {
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
 		return fakeHTTPResponse(http.StatusOK, `not json`), nil
 	})
-	_, err := callOpenAI(context.Background(), "test-key", "gpt-4o-mini", "hello")
+	_, err := callOpenAI(context.Background(), "test-key", "gpt-6-luna", "hello")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -699,7 +611,7 @@ func TestCallOpenAI_EmptyOutput(t *testing.T) {
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
 		return fakeHTTPResponse(http.StatusOK, `{"status":"completed","output":[]}`), nil
 	})
-	_, err := callOpenAI(context.Background(), "test-key", "gpt-4o-mini", "hello")
+	_, err := callOpenAI(context.Background(), "test-key", "gpt-6-luna", "hello")
 	if err == nil || !strings.Contains(err.Error(), "empty response") {
 		t.Fatalf("err=%v, want the empty response error", err)
 	}
@@ -709,7 +621,7 @@ func TestCallOpenAI_EmptyContent(t *testing.T) {
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
 		return fakeHTTPResponse(http.StatusOK, `{"status":"completed","output":[{"content":[]}]}`), nil
 	})
-	_, err := callOpenAI(context.Background(), "test-key", "gpt-4o-mini", "hello")
+	_, err := callOpenAI(context.Background(), "test-key", "gpt-6-luna", "hello")
 	if err == nil || !strings.Contains(err.Error(), "empty response") {
 		t.Fatalf("err=%v, want the empty response error", err)
 	}
@@ -719,70 +631,12 @@ func TestCallOpenAI_Success(t *testing.T) {
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
 		return fakeHTTPResponse(http.StatusOK, openAITextResponse("  hello world  ")), nil
 	})
-	got, err := callOpenAI(context.Background(), "test-key", "gpt-4o-mini", "translate this")
+	got, err := callOpenAI(context.Background(), "test-key", "gpt-6-luna", "translate this")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != "hello world" {
 		t.Fatalf("got=%q want=%q", got, "hello world")
-	}
-}
-
-// ─── callWhisper ─────────────────────────────────────────────────────────────
-
-func TestCallWhisper_Whisper1_Success(t *testing.T) {
-	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		return fakeHTTPResponse(http.StatusOK, `{"language":"japanese","text":"こんにちは"}`), nil
-	})
-	text, lang, err := callWhisper(context.Background(), "test-key", "whisper-1", []byte("fake audio"), "test.webm", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text != "こんにちは" || lang != "japanese" {
-		t.Fatalf("text=%q lang=%q", text, lang)
-	}
-}
-
-func TestCallWhisper_GPT4oTranscribe_Success(t *testing.T) {
-	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		return fakeHTTPResponse(http.StatusOK, `{"text":"hello","language":""}`), nil
-	})
-	text, _, err := callWhisper(context.Background(), "test-key", "gpt-4o-transcribe", []byte("fake audio"), "test.webm", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text != "hello" {
-		t.Fatalf("text=%q", text)
-	}
-}
-
-func TestCallWhisper_NonOKStatus(t *testing.T) {
-	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		return fakeHTTPResponse(http.StatusUnauthorized, `{"error":"unauthorized"}`), nil
-	})
-	_, _, err := callWhisper(context.Background(), "test-key", "whisper-1", []byte("fake audio"), "test.webm", "", "")
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-}
-
-func TestCallWhisper_InvalidJSON(t *testing.T) {
-	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		return fakeHTTPResponse(http.StatusOK, `not json`), nil
-	})
-	_, _, err := callWhisper(context.Background(), "test-key", "whisper-1", []byte("fake audio"), "test.webm", "", "")
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-}
-
-func TestCallWhisper_TransportError(t *testing.T) {
-	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		return nil, fmt.Errorf("network error")
-	})
-	_, _, err := callWhisper(context.Background(), "test-key", "whisper-1", []byte("fake audio"), "test.webm", "", "")
-	if err == nil {
-		t.Fatal("expected error, got nil")
 	}
 }
 
@@ -863,14 +717,14 @@ func TestInterpretHandler_TranscriptPath_PromptForbidsSpeechCorrection(t *testin
 
 // TestInterpretHandler_TranscriptPath_EmptyAudio verifies that the handler accepts a 0-byte
 // audio part with a non-empty transcript and a valid speaker, and returns 200 without calling
-// transcription (Whisper).
+// transcription.
 func TestInterpretHandler_TranscriptPath_EmptyAudio(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
-	whisperCalls := 0
+	transcriptionCalls := 0
 	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		if r.URL.String() == whisperURL {
-			whisperCalls++
-			return fakeHTTPResponse(http.StatusOK, `{"language":"japanese","text":"x"}`), nil
+		if r.URL.String() == transcriptionsURL {
+			transcriptionCalls++
+			return fakeHTTPResponse(http.StatusOK, `{"languages":[{"code":"ja"}],"text":"x"}`), nil
 		}
 		return fakeHTTPResponse(http.StatusOK, openAITextResponse("My name is Arita Shin.")), nil
 	})
@@ -889,8 +743,8 @@ func TestInterpretHandler_TranscriptPath_EmptyAudio(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d want=%d body=%s", rec.Code, http.StatusOK, rec.Body.String())
 	}
-	if whisperCalls != 0 {
-		t.Fatalf("whisper calls=%d want=0", whisperCalls)
+	if transcriptionCalls != 0 {
+		t.Fatalf("transcription calls=%d want=0", transcriptionCalls)
 	}
 	var resp InterpretResponse
 	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
@@ -1396,5 +1250,45 @@ func TestInterpretHandler_EnglishIntroName(t *testing.T) {
 	}
 	if resp.TranslatedText != "私は タロ スズキです。" {
 		t.Errorf("translatedText=%q", resp.TranslatedText)
+	}
+}
+
+// gpt-6-luna is a reasoning model: the request turns reasoning off, and an output item without
+// text before the message is skipped.
+func TestCallOpenAI_ReasoningModel(t *testing.T) {
+	for model, want := range map[string]string{defaultModel: "none", "gpt-4o-mini": "", "gpt-4.1": ""} {
+		var body struct {
+			Reasoning *struct{ Effort string } `json:"reasoning"`
+		}
+		setMockTransport(t, func(r *http.Request) (*http.Response, error) {
+			body.Reasoning = nil
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			return fakeHTTPResponse(http.StatusOK, `{"status":"completed","output":[{"type":"reasoning","content":[]},`+
+				`{"type":"message","content":[{"type":"output_text","text":"Hello"}]}]}`), nil
+		})
+		got, err := callOpenAI(context.Background(), "k", model, "p")
+		if err != nil || got != "Hello" {
+			t.Fatalf("%s: got=%q err=%v", model, got, err)
+		}
+		effort := ""
+		if body.Reasoning != nil {
+			effort = body.Reasoning.Effort
+		}
+		if effort != want {
+			t.Errorf("%s: effort=%q want %q", model, effort, want)
+		}
+	}
+}
+
+func TestCallOpenAI_NoOutputText(t *testing.T) {
+	for _, content := range []string{`{"type":"refusal","refusal":"no"}`, `{"type":"output_text","text":" "}`} {
+		setMockTransport(t, func(*http.Request) (*http.Response, error) {
+			return fakeHTTPResponse(http.StatusOK, `{"status":"completed","output":[{"content":[`+content+`]}]}`), nil
+		})
+		if _, err := callOpenAI(context.Background(), "k", "m", "p"); err == nil {
+			t.Errorf("%s: expected error", content)
+		}
 	}
 }

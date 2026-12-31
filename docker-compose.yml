@@ -6,6 +6,25 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
+    # 出来上がったファイルを配るだけなので、書き込みと権限を与えない。host のフォルダもつながない
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - backend
+
+  # 開発用の Vite のサーバー。公開する環境では起動しない
+  frontend-dev:
+    profiles: ["dev"]
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    ports:
+      - "127.0.0.1:5175:5173"
     volumes:
       - ./frontend:/app
       - /app/node_modules
@@ -25,7 +44,30 @@ services:
       - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     environment:
       - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-6-luna}
+      - OPENAI_TRANSCRIBE_MODEL=${OPENAI_TRANSCRIBE_MODEL:-gpt-transcribe}
+      - TTS_PROVIDER=${TTS_PROVIDER:-openai}
+      - OPENAI_TTS_MODEL=${OPENAI_TTS_MODEL:-gpt-realtime-2.1-mini}
+      - OPENAI_TTS_VOICE=${OPENAI_TTS_VOICE:-marin}
+      # 回数の制限（docs/rate-limit-design.md）。既定値は backend/ratelimit.go と同じにする
+      - RATE_LIMIT_PER_MINUTE=${RATE_LIMIT_PER_MINUTE:-20}
+      - RATE_LIMIT_BURST=${RATE_LIMIT_BURST:-10}
+      - MAX_CONCURRENT_REQUESTS=${MAX_CONCURRENT_REQUESTS:-4}
+      - DAILY_QUOTA_UNITS=${DAILY_QUOTA_UNITS:-400}
+      - QUOTA_UNITS_RESPONSES=${QUOTA_UNITS_RESPONSES:-1}
+      - QUOTA_UNITS_PHOTO=${QUOTA_UNITS_PHOTO:-3}
+      - QUOTA_UNITS_TRANSCRIPTION=${QUOTA_UNITS_TRANSCRIPTION:-6}
+      - QUOTA_TTS_CHARS_PER_UNIT=${QUOTA_TTS_CHARS_PER_UNIT:-10}
+      - QUOTA_FILE=/data/quota.json
+      # IP ごとの制限。VPS の nginx で X-Real-IP を付けてから true にする（先に true にすると全部 403 になる）
+      - TRUST_PROXY_IP_HEADER=${TRUST_PROXY_IP_HEADER:-false}
+      - TRUSTED_PROXY_CIDRS=${TRUSTED_PROXY_CIDRS:-}
+      - IP_RATE_LIMIT_PER_MINUTE=${IP_RATE_LIMIT_PER_MINUTE:-10}
+      - IP_RATE_LIMIT_PER_HOUR=${IP_RATE_LIMIT_PER_HOUR:-60}
+      - IP_RATE_LIMIT_MAX_KEYS=${IP_RATE_LIMIT_MAX_KEYS:-10000}
+    volumes:
+      # 今日使った量を、作り直しても引き継ぐ
+      - gotalk-quota:/data
 
   backend-dev:
     profiles: ["dev"]
@@ -37,5 +79,9 @@ services:
       - ./frontend/src/languages.ts:/frontend/src/languages.ts:ro
     environment:
       - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-6-luna}
+      - QUOTA_FILE=/tmp/quota.json
     entrypoint: [""]
+
+volumes:
+  gotalk-quota:

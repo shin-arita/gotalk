@@ -7,36 +7,6 @@ import (
 	"testing"
 )
 
-func TestWhisperLangMatches(t *testing.T) {
-	tests := []struct {
-		name string
-		wl   string
-		app  string
-		want bool
-	}{
-		{"ja exact", "ja", "ja", true},
-		{"japanese name", "japanese", "ja", true},
-		{"thai name", "thai", "th", true},
-		{"zh tw", "zh", "zh-TW", true},
-		{"zh cn", "zh", "zh-CN", true},
-		{"vietnamese name", "vietnamese", "vi", true},
-		{"vi exact", "vi", "vi", true},
-		{"english mismatch", "en", "ja", false},
-		{"empty whisper", "", "ja", false},
-		{"empty app", "ja", "", false},
-		{"both empty", "", "", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := whisperLangMatches(tt.wl, tt.app)
-			if got != tt.want {
-				t.Fatalf("got=%v want=%v", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestExtractJSON(t *testing.T) {
 	tests := []struct {
 		name string

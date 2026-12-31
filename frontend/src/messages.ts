@@ -6,6 +6,7 @@ export type MessageKey =
   | 'input_too_large'
   | 'service_unavailable'
   | 'upstream_busy'
+  | 'daily_limit_reached'
   | 'timeout'
   | 'tts_too_long'
   | 'recording_too_long'
@@ -45,7 +46,7 @@ export const MESSAGES: Record<MessageKey, Record<string, string>> = {
     'th':    'ขณะนี้ไม่สามารถใช้บริการได้',
     'vi':    'Dịch vụ hiện không thể sử dụng.',
   },
-  // Backend の upstream_busy
+  // Backend の upstream_busy、rate_limited、busy
   upstream_busy: {
     'ja':    '混み合っています\nしばらくしてからお試しください',
     'en':    'The service is busy. Please try again later.',
@@ -54,6 +55,16 @@ export const MESSAGES: Record<MessageKey, Record<string, string>> = {
     'ko':    '혼잡합니다. 잠시 후 다시 시도해 주세요.',
     'th':    'ขณะนี้ระบบไม่ว่าง กรุณาลองอีกครั้งภายหลัง',
     'vi':    'Hệ thống đang bận. Vui lòng thử lại sau.',
+  },
+  // Backend の daily_limit_reached（日本時間の0時に戻る）
+  daily_limit_reached: {
+    'ja':    '本日の利用上限に達しました\n明日またお試しください',
+    'en':    "Today's usage limit has been reached. Please try again tomorrow.",
+    'zh-CN': '今日使用量已达上限，请明天再试。',
+    'zh-TW': '今日使用量已達上限，請明天再試。',
+    'ko':    '오늘 이용 한도에 도달했습니다. 내일 다시 시도해 주세요.',
+    'th':    'ถึงขีดจำกัดการใช้งานของวันนี้แล้ว กรุณาลองอีกครั้งพรุ่งนี้',
+    'vi':    'Đã đạt giới hạn sử dụng hôm nay. Vui lòng thử lại vào ngày mai.',
   },
   // Backend の timeout（504）
   timeout: {

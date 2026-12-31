@@ -44,25 +44,23 @@ func logSpeaker(speaker string, myLang, theirLang LangInfo) string {
 	return "invalid"
 }
 
-// whisperLanguageNames is the set of language names in whisperLanguages.
-var whisperLanguageNames = func() map[string]struct{} {
-	m := make(map[string]struct{}, len(whisperLanguages))
-	for _, name := range whisperLanguages {
-		m[name] = struct{}{}
+// logDetectedLangs returns the language codes detected by the transcription API, joined with "+".
+// A code that is not a known one is "other", and "none" means that nothing was detected.
+func logDetectedLangs(codes []string) string {
+	if len(codes) == 0 {
+		return "none"
 	}
-	return m
-}()
-
-// logDetectedLang returns the language detected by the transcription API when it is a language
-// name or code Whisper supports (for example, "japanese" or "ja"), otherwise "other".
-func logDetectedLang(lang string) string {
-	if _, ok := whisperLanguages[lang]; ok {
-		return lang
+	const maxLogged = 4
+	safe := make([]string, 0, maxLogged)
+	for _, code := range codes[:min(len(codes), maxLogged)] {
+		_, known := knownLangCodes[code]
+		_, alias := langCodeAliases[code]
+		if !known && !alias && code != "zh-cn" && code != "zh-tw" {
+			code = "other"
+		}
+		safe = append(safe, code)
 	}
-	if _, ok := whisperLanguageNames[lang]; ok {
-		return lang
-	}
-	return "other"
+	return strings.Join(safe, "+")
 }
 
 // logFileExt returns the audio file extension when it is one the frontend sends, otherwise "other".

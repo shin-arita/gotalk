@@ -2,13 +2,14 @@
 
 ## 1. 概要
 
-GoTalk の Docker 構成は `docker-compose.yml` で定義されています。現在の service は次の 3 つです。
+GoTalk の Docker 構成は `docker-compose.yml` で定義されています。現在の service は次の 4 つです。
 
 - `frontend`
 - `backend`
+- `frontend-dev`
 - `backend-dev`
 
-`frontend` は Vite dev server を起動する開発用 Frontend service です。`backend` は Go API server を起動する Backend service です。`backend-dev` は Backend ディレクトリを mount して Go tooling を実行するための開発用 service です。
+`frontend` は、ビルドしたファイルだけを nginx で配る Frontend service です。Vite の開発用サーバーは公開する環境では動かしません。`frontend-dev` は、手元の開発だけで使う Vite dev server です。`backend` は Go API server を起動する Backend service です。`backend-dev` は Backend ディレクトリを mount して Go tooling を実行するための開発用 service です。
 
 ステージングでは、`docker-compose.yml` に `docker-compose.staging.yml`（ステージングだけで使う override）を重ねて使います（3.2 を参照）。
 
@@ -21,37 +22,41 @@ flowchart LR
   Compose[Docker Compose]
 
   subgraph Services[Compose services]
-    Frontend[frontend<br/>Vite dev server<br/>127.0.0.1:5173:5173]
+    Frontend[frontend<br/>nginx（ビルドしたファイル）<br/>127.0.0.1:5173:5173]
     Backend[backend<br/>Go API server<br/>127.0.0.1:8080:8080]
+    FrontendDev[frontend-dev<br/>Vite dev server<br/>127.0.0.1:5175:5173<br/>profile: dev]
     BackendDev[backend-dev<br/>Go development container<br/>profile: dev]
   end
 
-  OpenAI[OpenAI API<br/>Responses API / Audio Transcriptions API / Audio Speech API]
+  OpenAI[OpenAI API<br/>Responses API / Audio Transcriptions API / Realtime API]
 
   Compose --> Frontend
   Compose --> Backend
   Compose -.->|docker compose run で利用| BackendDev
 
-  Frontend -->|VITE_BACKEND_URL=http://backend:8080<br/>/api proxy| Backend
+  Compose -.->|--profile dev| FrontendDev
+  Frontend -->|/api/ を http://backend:8080 へ| Backend
+  FrontendDev -.->|Vite proxy| Backend
   Backend -->|transcription / translation / back translation / TTS| OpenAI
   BackendDev -.->|manual go commands<br/>mounted ./backend| Backend
 ```
 
-`frontend` は `depends_on` で `backend` に依存します。Frontend から Backend への `/api` request は Vite proxy により `VITE_BACKEND_URL` へ転送され、`VITE_BACKEND_URL` が未設定の場合は `http://localhost:8080` へ転送されます（`frontend/vite.config.ts`）。Compose では `frontend` に `VITE_BACKEND_URL=http://backend:8080` を渡しています。
+`frontend` は `depends_on` で `backend` に依存します。`frontend` の nginx（`frontend/nginx.conf`）は `/api/` を `http://backend:8080` に転送します。`frontend-dev` では、Vite proxy が `VITE_BACKEND_URL`（未設定の場合は `http://localhost:8080`）に転送します。
 
 ## 3. docker-compose 構成
 
-`docker-compose.yml` は `services` だけを定義しています。明示的な top-level `networks` は定義されていません。
+`docker-compose.yml` は `services` と、1日の枠を保存する volume `gotalk-quota` を定義しています。明示的な top-level `networks` は定義されていません。
 
 | Service | profiles | image | build | ports | environment | volumes | network |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `frontend` | 定義なし | 定義なし | `context: ./frontend` | `127.0.0.1:${FRONTEND_PORT:-5173}:5173` | `VITE_BACKEND_URL=http://backend:8080` | `./frontend:/app`, `/app/node_modules` | Compose default network |
-| `backend` | 定義なし | 定義なし | `context: ./backend` | `127.0.0.1:${BACKEND_PORT:-8080}:8080` | `OPENAI_API_KEY=${OPENAI_API_KEY}`, `OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}` | 定義なし | Compose default network |
-| `backend-dev` | `["dev"]` | 定義なし | `context: ./backend`, `dockerfile: Dockerfile.dev` | 定義なし | `OPENAI_API_KEY=${OPENAI_API_KEY}`, `OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}` | `./backend:/app`, `./frontend/src/languages.ts:/frontend/src/languages.ts:ro` | Compose default network |
+| `frontend` | 定義なし | 定義なし | `context: ./frontend` | `127.0.0.1:${FRONTEND_PORT:-5173}:5173` | 定義なし | 定義なし（`read_only`、`tmpfs: /tmp`） | Compose default network |
+| `frontend-dev` | `["dev"]` | 定義なし | `context: ./frontend`, `dockerfile: Dockerfile.dev` | `127.0.0.1:5175:5173` | `VITE_BACKEND_URL=http://backend:8080` | `./frontend:/app`, `/app/node_modules` | Compose default network |
+| `backend` | 定義なし | 定義なし | `context: ./backend` | `127.0.0.1:${BACKEND_PORT:-8080}:8080` | 「7. 環境変数」を参照 | `gotalk-quota:/data` | Compose default network |
+| `backend-dev` | `["dev"]` | 定義なし | `context: ./backend`, `dockerfile: Dockerfile.dev` | 定義なし | `OPENAI_API_KEY`, `OPENAI_MODEL`, `QUOTA_FILE=/tmp/quota.json` | `./backend:/app`, `./frontend/src/languages.ts:/frontend/src/languages.ts:ro` | Compose default network |
 
 `frontend` には `depends_on: backend` が設定されています。`frontend` と `backend` には `container_name` と `restart: unless-stopped` が設定されています（3.1 を参照）。`backend-dev` には `profiles: ["dev"]` と `entrypoint: [""]` が設定されています。
 
-`profiles` を持たない `frontend` と `backend` は常に有効です。`backend-dev` は `dev` profile が有効なときだけ Compose の対象になるため、サービス名を指定しない `docker compose build`、`docker compose up` では `frontend` と `backend` だけが build・起動されます。`docker compose config --services` には `frontend` と `backend` だけが表示され、`docker compose --profile dev config --services` では `backend-dev` も表示されます。
+`profiles` を持たない `frontend` と `backend` は常に有効です。`frontend-dev` と `backend-dev` は `dev` profile が有効なときだけ Compose の対象になるため、サービス名を指定しない `docker compose build`、`docker compose up` では `frontend` と `backend` だけが build・起動されます。`docker compose config --services` には `frontend` と `backend` だけが表示され、`docker compose --profile dev config --services` では `frontend-dev` と `backend-dev` も表示されます。
 
 ### 3.1 コンテナの名前、ポート、自動起動
 
@@ -95,16 +100,14 @@ CD が本番とステージングの両方で重ねます。build とホスト�
 
 `frontend` service は `frontend/Dockerfile` から build されます。
 
-| 項目 | 内容 |
-| --- | --- |
-| Dockerfile | `frontend/Dockerfile` |
-| ベースイメージ | `node:22-alpine` |
-| Working directory | `/app` |
-| package copy | `package*.json` |
-| dependency install | `npm install` |
-| source copy | `COPY . .` |
-| exposed port | `5173` |
-| command | `npm run dev -- --host` |
+`frontend/Dockerfile` はマルチステージビルドです。
+
+| Stage | ベースイメージ | 内容 |
+| --- | --- | --- |
+| builder | `node:22-alpine` | `npm ci` の後に `npm run build` を実行する |
+| runtime | `nginxinc/nginx-unprivileged:stable-alpine` | 出来上がったファイル（`dist`）と `frontend/nginx.conf` だけを copy し、一般ユーザーの nginx が `5173` で配る |
+
+動くコンテナには、ソース、Node.js、npm のパッケージが入りません。ルートのファイルシステムは読み取り専用で（書けるのは `tmpfs` の `/tmp` だけ）、Linux の capability をすべて外し、host のフォルダもつなぎません。ないファイルへのアクセスには 404 を返します。
 
 Compose では host の `127.0.0.1:5173`（`FRONTEND_PORT` で変えられる。既定は `5173`）を container の `5173` に bind します。host の loopback アドレス（`127.0.0.1`）だけに公開するため、host の外（LAN やインターネット）からは `5173` に接続できません（前提は [infrastructure.md の「ポートの公開範囲の前提」](infrastructure.md#ポートの公開範囲の前提) を参照）。
 
@@ -113,27 +116,15 @@ ports:
   - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
 ```
 
-開発中の source は `./frontend:/app` で mount されます。`/app/node_modules` は anonymous volume として定義され、container 内の `node_modules` を使います。
+### 4.1 frontend-dev（開発用）
 
-```yaml
-volumes:
-  - ./frontend:/app
-  - /app/node_modules
+`frontend-dev` は `frontend/Dockerfile.dev` から build し、Vite dev server を `127.0.0.1:5175` で動かします。`./frontend:/app` を mount するので、ソースの変更がすぐ画面に反映されます。**開発中のマシンだけで使い、公開する環境では起動しません**（Vite dev server は公開を想定して作られておらず、弱点が見つかると、中のファイルを読まれるなどの恐れがあります）。
+
+```bash
+docker compose up -d backend frontend-dev
 ```
 
-`frontend` には `VITE_BACKEND_URL=http://backend:8080` が渡されます。`frontend/vite.config.ts` により、Vite の開発サーバーは `/api` request を `VITE_BACKEND_URL` に proxy し、未設定の場合は `http://localhost:8080` に proxy します。
-
-Vite の開発サーバーは、知らないホスト名（`Host` ヘッダ）からの接続を断ります。そのため、`frontend/vite.config.ts` の `server.allowedHosts` に、接続を受け付けるホスト名を明示しています。
-
-```ts
-allowedHosts: ['gotalk.chiemaru.com', 'staging.gotalk.chiemaru.com', '.trycloudflare.com'],
-```
-
-| ホスト名 | 用途 |
-| --- | --- |
-| `gotalk.chiemaru.com` | 本番 |
-| `staging.gotalk.chiemaru.com` | ステージング |
-| `.trycloudflare.com` | 開発中の実機での確認（cloudflared の Quick Tunnel。[development.md](development.md) を参照） |
+Vite の開発サーバーは、知らないホスト名（`Host` ヘッダ）からの接続を断ります。`frontend/vite.config.ts` の `server.allowedHosts` は設定せず、外から見えるホスト名を1つも許しません。実機での確認には、ビルドしたファイルを配る `frontend`（`5173`）を使います（[development.md](development.md) の「実機（スマートフォンなど）での確認」を参照）。
 
 ## 5. backend
 
@@ -143,8 +134,8 @@ allowedHosts: ['gotalk.chiemaru.com', 'staging.gotalk.chiemaru.com', '.trycloudf
 
 | Stage | ベースイメージ | 内容 |
 | --- | --- | --- |
-| builder | `golang:1.24-alpine` | `go.mod` を copy し、`go mod download` 後に source を copy して `go build -o server .` を実行する |
-| runtime | `alpine:3.22` | builder stage の `/app/server` を copy して `./server` を実行する |
+| builder | `golang:1.27-alpine` | `go.mod` と `go.sum` を copy し、`go mod download` 後に source を copy して `go build -o server .` を実行する |
+| runtime | `alpine:3.25` | builder stage の `/app/server` を copy して `./server` を実行する |
 
 runtime stage の working directory は `/app` です。`EXPOSE 8080` が定義され、Compose では host の `127.0.0.1:8080`（`BACKEND_PORT` で変えられる。既定は `8080`）を container の `8080` に bind します。`frontend` と同じく、host の外からは `8080` に接続できません（前提は [infrastructure.md の「ポートの公開範囲の前提」](infrastructure.md#ポートの公開範囲の前提) を参照）。
 
@@ -158,8 +149,11 @@ ports:
 ```yaml
 environment:
   - OPENAI_API_KEY=${OPENAI_API_KEY}
-  - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+  - OPENAI_MODEL=${OPENAI_MODEL:-gpt-6-luna}
+  # ほかは「7. 環境変数」を参照
 ```
+
+1日の枠の使用量は、volume `gotalk-quota` の `/data/quota.json` に保存します。コンテナを作り直しても引き継ぎます。
 
 `backend` には `stop_grace_period: 30s` を設定しています。Backend は `SIGTERM` を受けると、処理中のリクエストを最大 25 秒待ってから終了するので（graceful shutdown）、Docker Compose の停止の猶予（既定は 10 秒）をそれより長くしています。
 
@@ -169,7 +163,7 @@ stop_grace_period: 30s
 
 `DEBUG_TRANSLATION` は `backend` に渡していません。そのため、Compose で起動した `backend` は翻訳の debug log を出力しません（[development.md](development.md) の「Backend の debug log」を参照）。
 
-Backend は OpenAI Audio Transcriptions API で言語判定と文字起こしを行い、OpenAI Responses API で翻訳とバックトランスレーションを行い、OpenAI Audio Speech API で TTS を行います。OpenAI API key は Backend 側の環境変数として扱われます。
+Backend は OpenAI Audio Transcriptions API で文字起こしと言語判定を行い、OpenAI Responses API で翻訳とバックトランスレーションを行い、OpenAI Realtime API で TTS を行います。OpenAI API key は Backend 側の環境変数として扱われます。
 
 ## 6. backend-dev
 
@@ -178,7 +172,7 @@ Backend は OpenAI Audio Transcriptions API で言語判定と文字起こしを
 | 項目 | 内容 |
 | --- | --- |
 | Dockerfile | `backend/Dockerfile.dev` |
-| ベースイメージ | `golang:1.24-alpine` |
+| ベースイメージ | `golang:1.27-alpine` |
 | PATH 設定 | `/etc/profile.d/go.sh` に `/go/bin:/usr/local/go/bin:$PATH` を設定 |
 | Working directory | `/app` |
 | volume | `./backend:/app`、`./frontend/src/languages.ts:/frontend/src/languages.ts:ro` |
@@ -199,7 +193,7 @@ docker compose run --rm backend-dev gofmt -w .
 docker compose run --rm backend-dev go test ./...
 ```
 
-`backend-dev` には `OPENAI_API_KEY` と `OPENAI_MODEL` が渡されます。`DEBUG_TRANSLATION` は `backend` と同じく `backend-dev` にも定義されていません。
+`backend-dev` には `OPENAI_API_KEY`、`OPENAI_MODEL`、`QUOTA_FILE` が渡されます。`DEBUG_TRANSLATION` は `backend` と同じく `backend-dev` にも定義されていません。
 
 ## 7. 環境変数
 
@@ -208,19 +202,23 @@ docker compose run --rm backend-dev go test ./...
 | 環境変数 | 設定箇所 | 用途 | 未設定時 |
 | --- | --- | --- | --- |
 | `OPENAI_API_KEY` | Compose が `backend`、`backend-dev` に `${OPENAI_API_KEY}` を渡す | Backend から OpenAI API を呼び出すための API key | `/api/tts`、`/api/interpret` は HTTP 500 `service unavailable`、`/api/translate` は HTTP 500 `translation service unavailable` を返す |
-| `OPENAI_MODEL` | Compose が `backend`、`backend-dev` に `${OPENAI_MODEL:-gpt-4o-mini}` を渡す（`.env` などで未設定なら `gpt-4o-mini`） | 翻訳とバックトランスレーションに使う model | `gpt-4o-mini` |
+| `OPENAI_MODEL` | Compose が `backend`、`backend-dev` に `${OPENAI_MODEL:-gpt-6-luna}` を渡す | 翻訳とバックトランスレーションに使う model | `gpt-6-luna` |
+| `OPENAI_TRANSCRIBE_MODEL` | Compose が `backend` に渡す | `/api/interpret` の文字起こしと言語判定に使う model | `gpt-transcribe` |
+| `TTS_PROVIDER` | Compose が `backend` に渡す | 読み上げの提供元（今は `openai` だけ） | `openai` |
+| `OPENAI_TTS_MODEL` | Compose が `backend` に渡す | 読み上げの model（Realtime API で使えるもの） | `gpt-realtime-2.1-mini` |
+| `OPENAI_TTS_VOICE` | Compose が `backend` に渡す | 読み上げの voice | `marin` |
+| `DAILY_QUOTA_UNITS`、`RATE_LIMIT_PER_MINUTE`、`RATE_LIMIT_BURST`、`MAX_CONCURRENT_REQUESTS`、`QUOTA_*` | Compose が `backend` に渡す | 回数の制限（[rate-limit-design.md](rate-limit-design.md) の「10. 実装で決めた値」） | 同左の既定値 |
+| `TRUST_PROXY_IP_HEADER`、`TRUSTED_PROXY_CIDRS`、`IP_RATE_LIMIT_*` | Compose が `backend` に渡す | IP ごとの制限。nginx で `X-Real-IP` を付けてから有効にする | 無効 |
+| `QUOTA_FILE` | Compose が `backend` に `/data/quota.json`（volume `gotalk-quota`）、`backend-dev` に `/tmp/quota.json` を渡す | 1日の枠の使用量を保存するファイル。書けないと、OpenAI を使う API は 503 になる | `/data/quota.json` |
 | `DEBUG_TRANSLATION` | Compose では渡さない（`backend`、`backend-dev` とも）。ローカルでの調査のときだけ、ホストで Backend を直接実行するときのシェルの環境変数か、一時的な Compose の override ファイルで渡す | 翻訳 debug log の出力制御。`true` のときだけ出力する。debug log は発話の内容を含むため、本番では有効にしない | debug log を出力しない |
-| `VITE_BACKEND_URL` | Compose が `frontend` に `http://backend:8080` を渡す | Vite proxy の Backend 接続先 | `http://localhost:8080`（`frontend/vite.config.ts`） |
+| `VITE_BACKEND_URL` | Compose が `frontend-dev` に `http://backend:8080` を渡す | Vite proxy の Backend 接続先 | `http://localhost:8080`（`frontend/vite.config.ts`） |
 | `CONTAINER_PREFIX` | Compose の変数置換だけで使う（コンテナには渡さない） | `frontend` と `backend` のコンテナの名前の前半（3.1 を参照） | `gotalk` |
 | `FRONTEND_PORT` | Compose の変数置換だけで使う（コンテナには渡さない） | `frontend` の host 側のポート（3.1 を参照） | `5173` |
 | `BACKEND_PORT` | Compose の変数置換だけで使う（コンテナには渡さない） | `backend` の host 側のポート（3.1 を参照） | `8080` |
-| `OPENAI_TTS_MODEL` | Compose では渡さない。ホスト上で Backend を直接実行するときのシェルの環境変数だけ | TTS model | `gpt-4o-mini-tts` |
-| `OPENAI_TTS_VOICE` | Compose では渡さない。ホスト上で Backend を直接実行するときのシェルの環境変数だけ | TTS voice | `marin` |
-| `WHISPER_MODEL` | Compose では渡さない。ホスト上で Backend を直接実行するときのシェルの環境変数だけ | `/api/interpret` で音声を文字起こしする model | `gpt-4o-transcribe` |
 
 「未設定時」の列は、アプリケーションが環境変数を受け取らなかったときの動作です。
 
-`.env` を読むのは Docker Compose の変数置換だけで、Backend 自身は `.env` を読み込みません（`backend/main.go` は `os.Getenv` で環境変数を読むだけです）。`OPENAI_TTS_MODEL`、`OPENAI_TTS_VOICE`、`WHISPER_MODEL` は `docker-compose.yml` が backend に渡していないため、`.env` に書いても、どの起動方法でも反映されず、Backend 実装の未設定時の default が使われます。これらはホスト上で Backend を直接実行する場合に、シェルの環境変数として渡したときだけ反映されます（[development.md](development.md) を参照）。言語判定に使う `whisper-1` は Backend 実装で固定されており、環境変数では変更できません。
+`.env` を読むのは Docker Compose の変数置換だけで、Backend 自身は `.env` を読み込みません（`os.Getenv` で環境変数を読むだけです）。`OPENAI_VISION_MODEL`、`OPENAI_VISION_REASONING_EFFORT`、`DEBUG_TRANSLATION` は `docker-compose.yml` が backend に渡していないため、`.env` に書いても反映されず、Backend の既定値が使われます。これらはホスト上で Backend を直接実行する場合に、シェルの環境変数として渡したときだけ反映されます。（[development.md](development.md) を参照）
 
 ## 8. ネットワーク構成
 
@@ -237,7 +235,7 @@ flowchart LR
   OpenAI[OpenAI API]
 
   Browser -->|http://localhost:5173| Frontend
-  Frontend -->|/api proxy<br/>http://backend:8080| Backend
+  Frontend -->|/api/<br/>http://backend:8080| Backend
   Browser -->|http://localhost:8080| Backend
   Backend -->|HTTPS| OpenAI
   BackendDev -.->|shares Compose network<br/>mounted backend source| Backend

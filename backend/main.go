@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"mime/multipart"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,14 +18,8 @@ import (
 )
 
 const (
-	defaultModel        = "gpt-4o-mini"
-	defaultWhisperModel = "gpt-4o-transcribe"
-	defaultTTSModel     = "gpt-4o-mini-tts"
-	defaultTTSVoice     = "marin"
-	langDetectionModel  = "whisper-1"
-	openAIResponsesURL  = "https://api.openai.com/v1/responses"
-	openAITTSURL        = "https://api.openai.com/v1/audio/speech"
-	whisperURL          = "https://api.openai.com/v1/audio/transcriptions"
+	defaultModel       = "gpt-6-luna"
+	openAIResponsesURL = "https://api.openai.com/v1/responses"
 )
 
 type LangInfo struct {
@@ -87,42 +80,6 @@ func healthHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 }
 
-// callOpenAITTS calls the OpenAI Speech API and returns raw audio bytes (audio/mpeg).
-func callOpenAITTS(ctx context.Context, apiKey, model, voice, text string) ([]byte, error) {
-	if err := beginOpenAICall(ctx); err != nil {
-		return nil, err
-	}
-	type reqBody struct {
-		Model string `json:"model"`
-		Input string `json:"input"`
-		Voice string `json:"voice"`
-	}
-	payload, err := json.Marshal(reqBody{Model: model, Input: text, Voice: voice})
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, openAITTSURL, bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-
-	resp, err := openAIClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		// Only the error type and code are included, so that the response body never reaches the logs.
-		return nil, newOpenAIStatusError("OpenAI TTS API returned status", resp)
-	}
-
-	return io.ReadAll(resp.Body)
-}
-
 func ttsHandler(w http.ResponseWriter, r *http.Request) {
 	const endpoint = "/api/tts"
 	if r.Method != http.MethodPost {
@@ -130,19 +87,11 @@ func ttsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	apiKey := os.Getenv("OPENAI_API_KEY")
-	if apiKey == "" {
+	synth, err := newSpeechSynthesizer()
+	if err != nil {
+		log.Printf("TTS error: %v", err)
 		writeError(w, http.StatusInternalServerError, codeInternalError, "service unavailable")
 		return
-	}
-
-	model := os.Getenv("OPENAI_TTS_MODEL")
-	if model == "" {
-		model = defaultTTSModel
-	}
-	voice := os.Getenv("OPENAI_TTS_VOICE")
-	if voice == "" {
-		voice = defaultTTSVoice
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
@@ -165,35 +114,45 @@ func ttsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, ok := startOpenAIWork(w, r.Context(), endpoint)
+	if !ok {
+		return
+	}
+	defer release()
 	ctx, cancel := context.WithTimeout(r.Context(), ttsDeadline)
 	defer cancel()
 	ctx = withCallBudget(ctx, maxTTSRequestCalls)
 
-	// OpenAI への呼び出しから音声の本体を読み終わるまでの時間を記録する（読み上げの本文は出さない）
-	openAIStart := time.Now()
-	audio, err := callOpenAITTS(ctx, apiKey, model, voice, req.Text)
+	// 呼び出しから音声を受け取り終わるまでの時間を記録する（読み上げの本文は出さない）
+	start := time.Now()
+	audio, err := synth.synthesize(ctx, req.Text)
 	if err != nil {
 		log.Printf("TTS error: %v", err)
 		writeUpstreamError(w, ctx, endpoint, err, "tts failed")
 		return
 	}
-	log.Printf("tts: runes=%d bytes=%d openai_ms=%d", utf8.RuneCountInString(req.Text), len(audio), time.Since(openAIStart).Milliseconds())
+	log.Printf("tts: runes=%d bytes=%d openai_ms=%d spoken_match=%s", utf8.RuneCountInString(req.Text), len(audio.data),
+		time.Since(start).Milliseconds(), spokenMatch(req.Text, audio.spoken))
 
-	w.Header().Set("Content-Type", "audio/mpeg")
-	w.Write(audio)
+	w.Header().Set("Content-Type", audio.contentType)
+	w.Write(audio.data)
 }
 
 // callOpenAI sends a single prompt to the OpenAI Responses API and returns the text output.
 // Every call sets max_output_tokens; a response that is not "completed" (for example "incomplete"
 // because max_output_tokens was reached) is treated as a failure.
 func callOpenAI(ctx context.Context, apiKey, model, prompt string) (string, error) {
-	if err := beginOpenAICall(ctx); err != nil {
+	if err := beginOpenAICall(ctx, responsesCall); err != nil {
 		return "", err
 	}
+	type reasoning struct {
+		Effort string `json:"effort"`
+	}
 	type reqBody struct {
-		Model           string `json:"model"`
-		Input           string `json:"input"`
-		MaxOutputTokens int    `json:"max_output_tokens"`
+		Model           string     `json:"model"`
+		Input           string     `json:"input"`
+		Reasoning       *reasoning `json:"reasoning,omitempty"`
+		MaxOutputTokens int        `json:"max_output_tokens"`
 	}
 	type contentItem struct {
 		Type string `json:"type"`
@@ -210,7 +169,13 @@ func callOpenAI(ctx context.Context, apiKey, model, prompt string) (string, erro
 		Output []outputItem `json:"output"`
 	}
 
-	payload, err := json.Marshal(reqBody{Model: model, Input: prompt, MaxOutputTokens: maxOutputTokens})
+	body := reqBody{Model: model, Input: prompt, MaxOutputTokens: maxOutputTokens}
+	// Without this, a reasoning model spends max_output_tokens on reasoning (its default effort is
+	// medium) and may be cut off before the translation. The gpt-4 models reject the parameter.
+	if !strings.HasPrefix(model, "gpt-4") {
+		body.Reasoning = &reasoning{Effort: "none"}
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return "", err
 	}
@@ -257,11 +222,18 @@ func callOpenAI(ctx context.Context, apiKey, model, prompt string) (string, erro
 		return "", fmt.Errorf("%w (status=%s reason=%s)", errResponseIncomplete, status, reason)
 	}
 
-	if len(result.Output) == 0 || len(result.Output[0].Content) == 0 {
-		return "", fmt.Errorf("empty response from OpenAI")
+	// The output may start with items without text (for example a reasoning item), so the first
+	// output_text is used. A refusal has no output_text and is a failure.
+	for _, item := range result.Output {
+		for _, c := range item.Content {
+			if c.Type == "output_text" {
+				if text := strings.TrimSpace(c.Text); text != "" {
+					return text, nil
+				}
+			}
+		}
 	}
-
-	return strings.TrimSpace(result.Output[0].Content[0].Text), nil
+	return "", fmt.Errorf("empty response from OpenAI")
 }
 
 // stripOuterQuotes strips surrounding quotes or brackets if OpenAI wraps the text response in them.
@@ -296,121 +268,6 @@ func extractJSON(s string) string {
 		return s
 	}
 	return s[idx : end+1]
-}
-
-// whisperLangCode converts an app language ID to the ISO 639-1 code Whisper expects.
-func whisperLangCode(id string) string {
-	return strings.SplitN(id, "-", 2)[0]
-}
-
-// whisperPrompts holds language-specific transcription hints to improve proper-noun recognition.
-var whisperPrompts = map[string]string{
-	"ja": "日本語の会話です。固有名詞（地名・駅名・施設名・店名・会社名・人名・ブランド名）はカタカナや漢字で正確に認識してください。",
-	"en": "English conversation. Transcribe proper nouns—people, places, stations, shops, companies, brands—accurately.",
-	"zh": "这是中文对话。请准确识别专有名词，包括人名、地名、站名、设施名、店铺名、公司名和品牌名。",
-	"ko": "한국어 대화입니다. 인명, 지명, 역명, 시설명, 상호명, 회사명, 브랜드명 등 고유명사를 정확하게 인식해주세요.",
-	"th": "การสนทนาภาษาไทย โปรดถอดเสียงคำนามเฉพาะ เช่น ชื่อบุคคล สถานที่ สถานี ร้านค้า บริษัท และแบรนด์ให้ถูกต้อง",
-	"vi": "Cuộc hội thoại tiếng Việt. Hãy nhận dạng chính xác các danh từ riêng như tên người, địa danh, tên ga, cửa hàng, công ty và thương hiệu.",
-}
-
-// callWhisper transcribes audio via OpenAI and returns the text and detected language.
-// whisper-1 supports verbose_json (includes language); gpt-4o-transcribe only supports json (no language field).
-// Pass language (ISO 639-1, e.g. "ja") and prompt to improve accuracy; empty string skips the field.
-func callWhisper(ctx context.Context, apiKey, model string, audioData []byte, filename, language, prompt string) (text, lang string, err error) {
-	if err := beginOpenAICall(ctx); err != nil {
-		return "", "", err
-	}
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-
-	part, err := mw.CreateFormFile("file", filename)
-	if err != nil {
-		return "", "", err
-	}
-	if _, err = part.Write(audioData); err != nil {
-		return "", "", err
-	}
-	if err = mw.WriteField("model", model); err != nil {
-		return "", "", err
-	}
-	responseFormat := "json"
-	if strings.HasPrefix(strings.ToLower(model), "whisper-1") {
-		responseFormat = "verbose_json"
-	}
-	if err = mw.WriteField("response_format", responseFormat); err != nil {
-		return "", "", err
-	}
-	if language != "" {
-		if err = mw.WriteField("language", language); err != nil {
-			return "", "", err
-		}
-	}
-	if prompt != "" {
-		if err = mw.WriteField("prompt", prompt); err != nil {
-			return "", "", err
-		}
-	}
-	mw.Close()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, whisperURL, &buf)
-	if err != nil {
-		return "", "", err
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-
-	resp, err := openAIClient.Do(req)
-	if err != nil {
-		return "", "", err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		// Only the error type and code are included, so that the response body never reaches the logs.
-		return "", "", newOpenAIStatusError("Whisper API status", resp)
-	}
-
-	var result struct {
-		Language string `json:"language"`
-		Text     string `json:"text"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", "", fmt.Errorf("decode Whisper response: %s", jsonErrSummary(err))
-	}
-
-	return strings.TrimSpace(result.Text), strings.ToLower(strings.TrimSpace(result.Language)), nil
-}
-
-// whisperLangMatches reports whether a transcription language tag matches an app language ID.
-// Handles both full names ("english", "japanese") from whisper-1 and
-// ISO 639-1 codes ("en", "ja") from gpt-4o-transcribe.
-func whisperLangMatches(whisperLang, appLangID string) bool {
-	wl := strings.ToLower(strings.TrimSpace(whisperLang))
-	id := strings.ToLower(strings.TrimSpace(appLangID))
-
-	if wl == "" || id == "" {
-		return false
-	}
-
-	// ISO code: exact match or prefix match for zh-CN / zh-TW
-	if wl == id || strings.HasPrefix(id, wl+"-") {
-		return true
-	}
-
-	// Full language name → ISO code (whisper-1 style)
-	fullToISO := map[string]string{
-		"japanese":   "ja",
-		"english":    "en",
-		"chinese":    "zh",
-		"korean":     "ko",
-		"thai":       "th",
-		"vietnamese": "vi",
-	}
-	if iso, ok := fullToISO[wl]; ok {
-		return iso == id || strings.HasPrefix(id, iso+"-")
-	}
-
-	return false
 }
 
 func interpretHandler(w http.ResponseWriter, r *http.Request) {
@@ -490,10 +347,6 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), interpretDeadline)
-	defer cancel()
-	ctx = withCallBudget(ctx, maxInterpretRequestCalls)
-
 	log.Printf("interpret: myLang=%s theirLang=%s speaker=%s fileExt=%s size=%d hasTranscript=%v",
 		logLang(myLang.ID), logLang(theirLang.ID), logSpeaker(speaker, myLang, theirLang),
 		logFileExt(fileHeader.Filename), len(audioData), clientTranscript != "")
@@ -503,65 +356,61 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeInvalidRequest, "invalid speaker")
 		return
 	}
+	if clientTranscript != "" && speaker == "" {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "invalid speaker")
+		return
+	}
+
+	release, ok := startOpenAIWork(w, r.Context(), endpoint)
+	if !ok {
+		return
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(r.Context(), interpretDeadline)
+	defer cancel()
+	ctx = withCallBudget(ctx, maxInterpretRequestCalls)
 
 	var srcLang, tgtLang LangInfo
 	var transcribedText string
 
 	if clientTranscript != "" {
-		// Fast path: Web Speech API transcript is available — Whisper not needed.
+		// Fast path: Web Speech API transcript is available — transcription not needed.
 		// Language direction is determined by the speaker field sent from the client.
-		switch speaker {
-		case myLang.ID:
-			srcLang, tgtLang = myLang, theirLang
-		case theirLang.ID:
+		srcLang, tgtLang = myLang, theirLang
+		if speaker == theirLang.ID {
 			srcLang, tgtLang = theirLang, myLang
-		default:
-			writeError(w, http.StatusBadRequest, codeInvalidRequest, "invalid speaker")
-			return
 		}
 		transcribedText = clientTranscript
 		log.Printf("interpret: transcript runes=%d src=%s tgt=%s", logRunes(transcribedText), logLang(srcLang.ID), logLang(tgtLang.ID))
 	} else {
-		// Fallback path: no transcript (Web Speech API unavailable) — use Whisper.
-
-		// Step 1: language detection via whisper-1.
-		_, detectedLang, err := callWhisper(ctx, apiKey, langDetectionModel, audioData, fileHeader.Filename, "", "")
+		// Fallback path: no transcript (Web Speech API unavailable) — transcribe the audio. The same
+		// call detects the language.
+		text, detected, err := callTranscribe(ctx, apiKey, envOr("OPENAI_TRANSCRIBE_MODEL", defaultTranscribeModel),
+			audioData, fileHeader.Filename, []string{myLang.ID, theirLang.ID}, transcribePrompt(myLang, theirLang))
 		if err != nil {
-			log.Printf("Whisper (lang detection) error: %v", err)
-			writeUpstreamError(w, ctx, endpoint, err, "language detection failed")
-			return
-		}
-		if detectedLang == "" {
-			log.Printf("language detection failed: empty language from %s", langDetectionModel)
-			writeError(w, http.StatusBadGateway, codeUpstreamError, "language detection failed")
-			return
-		}
-
-		// Step 2: match against selected languages.
-		switch {
-		case whisperLangMatches(detectedLang, myLang.ID):
-			srcLang, tgtLang = myLang, theirLang
-		case whisperLangMatches(detectedLang, theirLang.ID):
-			srcLang, tgtLang = theirLang, myLang
-		default:
-			log.Printf("language_mismatch: detected=%s myLang=%s theirLang=%s", logDetectedLang(detectedLang), logLang(myLang.ID), logLang(theirLang.ID))
-			writeError(w, http.StatusUnprocessableEntity, codeLanguageMismatch, "language_mismatch")
-			return
-		}
-
-		// Step 3: transcription via gpt-4o-transcribe.
-		txModel := os.Getenv("WHISPER_MODEL")
-		if txModel == "" {
-			txModel = defaultWhisperModel
-		}
-		langCode := whisperLangCode(srcLang.ID)
-		transcribedText, _, err = callWhisper(ctx, apiKey, txModel, audioData, fileHeader.Filename, langCode, whisperPrompts[langCode])
-		if err != nil {
-			log.Printf("Whisper (transcription) error: %v", err)
+			log.Printf("transcription error: %v", err)
 			writeUpstreamError(w, ctx, endpoint, err, "transcription failed")
 			return
 		}
-		log.Printf("Whisper: detectedLang=%s text runes=%d", logDetectedLang(detectedLang), logRunes(transcribedText))
+		log.Printf("transcription: detected=%s text runes=%d", logDetectedLangs(detected), logRunes(text))
+		if text == "" {
+			writeError(w, http.StatusBadGateway, codeUpstreamError, "transcription failed")
+			return
+		}
+
+		var result directionResult
+		srcLang, tgtLang, result = resolveSpokenLanguage(detected, myLang, theirLang, speaker)
+		switch result {
+		case directionMismatch:
+			log.Printf("language_mismatch: detected=%s myLang=%s theirLang=%s", logDetectedLangs(detected), logLang(myLang.ID), logLang(theirLang.ID))
+			writeError(w, http.StatusUnprocessableEntity, codeLanguageMismatch, "language_mismatch")
+			return
+		case directionUnknown:
+			log.Printf("language detection failed: no language and no speaker")
+			writeError(w, http.StatusBadGateway, codeUpstreamError, "language detection failed")
+			return
+		}
+		transcribedText = text
 	}
 
 	translatePrompt := func(srcLabel, tgtLabel, tgtID, text string) string {
@@ -727,6 +576,11 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, ok := startOpenAIWork(w, r.Context(), endpoint)
+	if !ok {
+		return
+	}
+	defer release()
 	ctx, cancel := context.WithTimeout(r.Context(), translateDeadline)
 	defer cancel()
 	ctx = withCallBudget(ctx, maxTranslateRequestCalls)
@@ -934,13 +788,14 @@ const (
 	shutdownTimeout         = 25 * time.Second
 )
 
-func newMux() *http.ServeMux {
+// newMux returns the routes. /health is never limited; every endpoint that uses OpenAI is.
+func newMux(l *limiter) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
-	mux.HandleFunc("/api/tts", ttsHandler)
-	mux.HandleFunc("/api/interpret", interpretHandler)
-	mux.HandleFunc("/api/translate", translateHandler)
-	mux.HandleFunc("/api/photo", photoHandler)
+	mux.HandleFunc("/api/tts", l.guard("/api/tts", ttsHandler))
+	mux.HandleFunc("/api/interpret", l.guard("/api/interpret", interpretHandler))
+	mux.HandleFunc("/api/translate", l.guard("/api/translate", translateHandler))
+	mux.HandleFunc("/api/photo", l.guard("/api/photo", photoHandler))
 	return mux
 }
 
@@ -985,7 +840,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 
-	srv := newServer(":8080", newMux())
+	settings, err := loadLimitSettings()
+	if err != nil {
+		log.Fatalf("invalid settings: %v", err)
+	}
+	srv := newServer(":8080", newMux(newLimiter(settings, time.Now)))
 	log.Println("Starting server on :8080")
 	if err := runServer(ctx, srv, srv.ListenAndServe, shutdownTimeout); err != nil {
 		log.Fatal(err)

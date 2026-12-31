@@ -372,11 +372,11 @@ func TestInterpret_ClientLabelsAreIgnored(t *testing.T) {
 	my := `{"id":"en","label":"` + label + `"}`
 	their := `{"id":"ja","label":"` + label + `"}`
 	for name, fields := range map[string]map[string]string{
-		"transcript path": {"myLanguage": my, "theirLanguage": their, "speaker": "en", "transcript": "hello"},
-		"whisper path":    {"myLanguage": my, "theirLanguage": their, "speaker": "en"},
+		"transcript path":    {"myLanguage": my, "theirLanguage": their, "speaker": "en", "transcript": "hello"},
+		"transcription path": {"myLanguage": my, "theirLanguage": their, "speaker": "en"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := newRecordingMock(t, `{"language":"english","text":"hello"}`, `{"text":"hello"}`, openAITextResponse("こんにちは"), openAITextResponse("hello"))
+			m := newRecordingMock(t, `{"languages":[{"code":"en"}],"text":"hello"}`, openAITextResponse("こんにちは"), openAITextResponse("hello"))
 			if name == "transcript path" {
 				m = newRecordingMock(t, openAITextResponse("こんにちは"), openAITextResponse("hello"))
 			}
@@ -459,7 +459,7 @@ func TestInterpret_FieldLimits(t *testing.T) {
 	})
 
 	t.Run("a transcript only in the query is ignored (same as no transcript)", func(t *testing.T) {
-		m := newRecordingMock(t, `{"language":"english","text":"x"}`, `{"text":"WHISPERTEXT"}`, openAITextResponse("こんにちは"), openAITextResponse("hello"))
+		m := newRecordingMock(t, `{"languages":[{"code":"en"}],"text":"WHISPERTEXT"}`, openAITextResponse("こんにちは"), openAITextResponse("hello"))
 		req := withQuery(buildInterpretRaw(t, [][2]string{
 			{"myLanguage", enLang}, {"theirLanguage", jaLang}, {"speaker", "en"},
 		}), url.Values{"transcript": {"QUERYTEXT hello"}})
@@ -468,7 +468,7 @@ func TestInterpret_FieldLimits(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
-		if len(m.urls) != 4 || m.urls[0] != whisperURL {
+		if len(m.urls) != 3 || m.urls[0] != transcriptionsURL {
 			t.Fatalf("the transcription path must be used: %v", m.urls)
 		}
 		for _, in := range m.inputs {

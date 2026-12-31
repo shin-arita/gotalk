@@ -560,7 +560,7 @@ func TestCallOpenAIVision_OneCallBudget(t *testing.T) {
 func TestNewMux_Photo(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "")
 	rec := httptest.NewRecorder()
-	newMux().ServeHTTP(rec, httptest.NewRequest(http.MethodOptions, "/api/photo", nil))
+	newMux(testLimiter(t)).ServeHTTP(rec, httptest.NewRequest(http.MethodOptions, "/api/photo", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("OPTIONS /api/photo status=%d want 405", rec.Code)
 	}

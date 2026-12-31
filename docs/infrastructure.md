@@ -4,7 +4,7 @@
 
 GoTalk は VPS 上で Docker Compose により `frontend` と `backend` を起動します。反映は GitHub Actions の CD workflow を手動で起動して行います（[ci-cd.md の「3. CD」](ci-cd.md#3-cd)）。
 
-Backend は OpenAI API キーをサーバー側で扱い、OpenAI Audio Transcriptions API、OpenAI Responses API、OpenAI Audio Speech API へ outbound 接続します。Frontend は Backend の `/api` にリクエストし、Backend が文字起こし、翻訳、バックトランスレーション、TTS を実行します。
+Backend は OpenAI API キーをサーバー側で扱い、OpenAI Audio Transcriptions API、OpenAI Responses API、OpenAI Realtime API へ outbound 接続します。Frontend は Backend の `/api` にリクエストし、Backend が文字起こし、翻訳、バックトランスレーション、TTS を実行します。
 
 ## 2. サーバー構成
 
@@ -14,7 +14,7 @@ Docker Compose の主な service は次のとおりです。
 
 | Service | Container | Port | 役割 |
 | --- | --- | --- | --- |
-| `frontend` | `gotalk-production-frontend` | `127.0.0.1:5173:5173` | Vite dev server |
+| `frontend` | `gotalk-production-frontend` | `127.0.0.1:5173:5173` | ビルドしたファイルを配る nginx |
 | `backend` | `gotalk-production-backend` | `127.0.0.1:8080:8080` | Go API server |
 
 コンテナの名前とポートは、`docker-compose.yml` では `CONTAINER_PREFIX`、`FRONTEND_PORT`、`BACKEND_PORT` の変数になっています。上の表は本番の値で、CD が渡します（[docker.md の「3.1 コンテナの名前、ポート、自動起動」](docker.md#31-コンテナの名前ポート自動起動) を参照）。
@@ -45,7 +45,7 @@ flowchart LR
   Nginx -->|/ → http://127.0.0.1:5173| Frontend[frontend<br/>gotalk-production-frontend<br/>127.0.0.1:5173]
   Nginx -->|/api/ → http://127.0.0.1:8080/api/| Backend[backend<br/>gotalk-production-backend<br/>127.0.0.1:8080]
   Frontend -->|/api proxy<br/>http://backend:8080| Backend
-  Backend -->|HTTPS| OpenAI[OpenAI API<br/>Responses API / Audio Transcriptions API / Audio Speech API]
+  Backend -->|HTTPS| OpenAI[OpenAI API<br/>Responses API / Audio Transcriptions API / Realtime API]
 
   subgraph VPS[VPS]
     Nginx
@@ -57,7 +57,7 @@ flowchart LR
   end
 ```
 
-Compose 内では `frontend` と `backend` が default network 上で service 名により接続します。`frontend` には `VITE_BACKEND_URL=http://backend:8080` が設定され、Vite proxy 経由で Backend に接続します。
+Compose 内では `frontend` と `backend` が default network 上で service 名により接続します。`frontend` の nginx は `/api/` を `http://backend:8080` に転送します（本番では、VPS の nginx が `/api/` を直接 `backend` に送ります）。
 
 Backend は OpenAI API へ HTTPS で outbound 接続します。
 
@@ -112,12 +112,16 @@ VPS の上で `git pull` や `docker compose build` をしないでください�
 | 環境変数 | 設定箇所 | 用途 | 未設定時 |
 | --- | --- | --- | --- |
 | `OPENAI_API_KEY` | Compose が `backend`、`backend-dev` に `${OPENAI_API_KEY}` を渡す | Backend から OpenAI API を呼び出すための API key | `/api/tts`、`/api/interpret` は HTTP 500 `service unavailable`、`/api/translate` は HTTP 500 `translation service unavailable` を返す |
-| `OPENAI_MODEL` | Compose が `backend`、`backend-dev` に `${OPENAI_MODEL:-gpt-4o-mini}` を渡す（`.env` などで未設定なら `gpt-4o-mini`） | 翻訳とバックトランスレーションに使う model | `gpt-4o-mini` |
+| `OPENAI_MODEL` | Compose が `backend`、`backend-dev` に `${OPENAI_MODEL:-gpt-6-luna}` を渡す | 翻訳とバックトランスレーションに使う model | `gpt-6-luna` |
+| `OPENAI_TRANSCRIBE_MODEL` | Compose が `backend` に渡す | `/api/interpret` の文字起こしと言語判定に使う model | `gpt-transcribe` |
+| `TTS_PROVIDER` | Compose が `backend` に渡す | 読み上げの提供元（今は `openai` だけ） | `openai` |
+| `OPENAI_TTS_MODEL` | Compose が `backend` に渡す | 読み上げの model（Realtime API で使えるもの） | `gpt-realtime-2.1-mini` |
+| `OPENAI_TTS_VOICE` | Compose が `backend` に渡す | 読み上げの voice | `marin` |
+| `DAILY_QUOTA_UNITS`、`RATE_LIMIT_PER_MINUTE`、`RATE_LIMIT_BURST`、`MAX_CONCURRENT_REQUESTS`、`QUOTA_*` | Compose が `backend` に渡す | 回数の制限（[rate-limit-design.md](rate-limit-design.md) の「10. 実装で決めた値」） | 同左の既定値 |
+| `TRUST_PROXY_IP_HEADER`、`TRUSTED_PROXY_CIDRS`、`IP_RATE_LIMIT_*` | Compose が `backend` に渡す | IP ごとの制限。nginx で `X-Real-IP` を付けてから有効にする | 無効 |
+| `QUOTA_FILE` | Compose が `backend` に `/data/quota.json`（volume `gotalk-quota`）、`backend-dev` に `/tmp/quota.json` を渡す | 1日の枠の使用量を保存するファイル。書けないと、OpenAI を使う API は 503 になる | `/data/quota.json` |
 | `DEBUG_TRANSLATION` | Compose では渡さない（`backend`、`backend-dev` とも） | 翻訳 debug log の出力制御。`true` のときだけ出力する。debug log は発話の内容を含むため、本番では有効にしない | debug log を出力しない |
-| `VITE_BACKEND_URL` | Compose が `frontend` に `http://backend:8080` を渡す | Vite proxy の Backend 接続先 | `http://localhost:8080`（`frontend/vite.config.ts`） |
-| `OPENAI_TTS_MODEL` | Compose では渡さない。ホスト上で Backend を直接実行するときのシェルの環境変数だけ | TTS model | `gpt-4o-mini-tts` |
-| `OPENAI_TTS_VOICE` | Compose では渡さない。ホスト上で Backend を直接実行するときのシェルの環境変数だけ | TTS voice | `marin` |
-| `WHISPER_MODEL` | Compose では渡さない。ホスト上で Backend を直接実行するときのシェルの環境変数だけ | `/api/interpret` で音声を文字起こしする model | `gpt-4o-transcribe` |
+| `VITE_BACKEND_URL` | Compose が `frontend-dev` に `http://backend:8080` を渡す | Vite proxy の Backend 接続先 | `http://localhost:8080`（`frontend/vite.config.ts`） |
 | `OPENAI_VISION_MODEL` | Compose では渡さない。ホスト上で Backend を直接実行するときのシェルの環境変数だけ | `/api/photo`（写真の翻訳）で写真の文字を読み取って訳す model | `gpt-6-luna` |
 | `OPENAI_VISION_REASONING_EFFORT` | Compose では渡さない。ホスト上で Backend を直接実行するときのシェルの環境変数だけ | `/api/photo` の推論の度合い（Responses API の `reasoning.effort`） | `none` |
 
@@ -125,11 +129,11 @@ VPS の上で `git pull` や `docker compose build` をしないでください�
 
 VPS 側の `.env` には少なくとも `OPENAI_API_KEY` を設定します。`OPENAI_MODEL` は `docker-compose.yml` で default が定義されています。本番の `.env` には `CONTAINER_PREFIX`、`FRONTEND_PORT`、`BACKEND_PORT` を書きません（コンテナの名前とポートを既定の値にするため）。これらはステージングの `.env` だけで使います（[docker.md の「3.2 ステージングの override」](docker.md#32-ステージングの-overridedocker-composestagingyml) を参照）。
 
-`.env` を読むのは Docker Compose の変数置換だけで、Backend 自身は `.env` を読み込みません（`backend/main.go` は `os.Getenv` で環境変数を読むだけです）。`OPENAI_TTS_MODEL`、`OPENAI_TTS_VOICE`、`WHISPER_MODEL`、`OPENAI_VISION_MODEL`、`OPENAI_VISION_REASONING_EFFORT` は `docker-compose.yml` が backend に渡していないため、`.env` に書いても、どの起動方法でも反映されず、Backend 実装の未設定時の default が使われます。これらはホスト上で Backend を直接実行する場合（開発時）に、シェルの環境変数として渡したときだけ反映されます（[development.md](development.md) を参照）。
+`.env` を読むのは Docker Compose の変数置換だけで、Backend 自身は `.env` を読み込みません（`os.Getenv` で環境変数を読むだけです）。`OPENAI_VISION_MODEL`、`OPENAI_VISION_REASONING_EFFORT`、`DEBUG_TRANSLATION` は `docker-compose.yml` が backend に渡していないため、`.env` に書いても反映されず、Backend の既定値が使われます。これらはホスト上で Backend を直接実行する場合に、シェルの環境変数として渡したときだけ反映されます。（[development.md](development.md) を参照）
 
 ```env
 OPENAI_API_KEY=sk-...
-OPENAI_MODEL=gpt-4o-mini
+OPENAI_MODEL=gpt-6-luna
 ```
 
 `.env` はバックアップ対象です。詳細は [backup.md](backup.md) を参照してください。
@@ -169,10 +173,10 @@ Backend のログには、利用者の発話の内容を出力しません。障
 | 出力するもの | 例 |
 | --- | --- |
 | 処理の種類と結果 | `translate result: ja -> en`、`interpret result: en -> ja` |
-| 言語 | 選択言語、翻訳元と翻訳先、文字起こしで判定した言語。対応言語の ID（`backend/languages.go` の `supportedLanguages`。`frontend/src/languages.ts` と同じ）と `unknown` 以外は `other` と出力し、文字起こしで判定した言語は、Whisper が対応する言語の名前（`japanese` など）と言語コード（`ja` など）の許可リスト（`backend/whisperlangs.go`。openai/whisper の `whisper/tokenizer.py` の `LANGUAGES` から作成）にない値を `other` と出力する |
+| 言語 | 選択言語、翻訳元と翻訳先、文字起こしで判定した言語。対応言語の ID（`backend/languages.go` の `supportedLanguages`。`frontend/src/languages.ts` と同じ）と `unknown` 以外は `other` と出力し、文字起こしで判定した言語は、言語コード（`ja` など）の許可リスト（`backend/langcodes.go`。openai/whisper の `whisper/tokenizer.py` の `LANGUAGES` から作成）にない値を `other` と出力する |
 | テキストの長さ | 文字起こしや翻訳の対象のテキストの文字数（rune の数）。例：`translate: text runes=7 lang0=ja lang1=en` |
 | リクエストの概要 | `speaker`（選択言語のどちらかに一致する場合だけその言語、それ以外は `invalid`）、音声のファイルの拡張子（`.webm`、`.mp4`、`.ogg` 以外は `other`）、音声のサイズ、`transcript` の有無 |
-| 制限とキャンセル | 入力の上限を超えた、クライアントが切断した、処理の deadline に達した、OpenAI のエラーを変換した場合に、`endpoint`、`limit_type`（`input_size`、`canceled`、`timeout`、`service_unavailable`、`upstream_busy`）、返した status（応答を書かない `canceled` は `none`）を出力する。例：`limit: endpoint=/api/translate limit_type=input_size status=400` |
+| 制限とキャンセル | 入力の上限を超えた、クライアントが切断した、処理の deadline に達した、OpenAI のエラーを変換した場合に、`endpoint`、`limit_type`（`input_size`、`canceled`、`timeout`、`service_unavailable`、`upstream_busy`、`global_rate`、`busy`、`daily`、`quota_state_error`、`ip_rate`、`ip_hourly`、`ip_overflow`、`untrusted_proxy`）、返した status（応答を書かない `canceled` は `none`）を出力する。例：`limit: endpoint=/api/translate limit_type=input_size status=400` |
 | エラーの種類 | OpenAI API の HTTP status、エラー応答の `error.type` と `error.code`（英小文字、数字、`_` だけの 64 文字以下の値の場合だけ。null や欠落は `none`、それ以外は `invalid`）、エラー応答の本文のバイト数（エラー応答の本文は 64 KiB までしか読まず、それを超える場合は `body over 65536 bytes (truncated)`、読み取りが途中で失敗した場合は `body read error after N bytes (<原因>)` と出力する。原因は、接続が途中で切れた場合は `unexpected EOF`、タイムアウトの場合は `timeout`、それ以外はエラーの型。失敗する前に完全なエラーの JSON を受け取れていた場合は、`type=server_error code=none, body read error after 64 bytes (unexpected EOF)` のように `type` と `code` も添える）、JSON のデコードエラーの種類と位置（`EOF` と `unexpected EOF` を区別する）、固有名詞保護の検証エラーの種類。例：`OpenAI error: OpenAI API returned status 429 (type=insufficient_quota code=insufficient_quota, body 312 bytes)` |
 
 出力しないものは次のとおりです。

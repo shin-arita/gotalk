@@ -12,18 +12,19 @@ GoTalk は、異なる言語を話す 2 人がブラウザ上で会話するた�
 
 - 2 言語を選択して音声通訳を開始
 - マイク入力の録音と、ブラウザ SpeechRecognition による音声認識
-- 音声認識テキストが得られない場合の、OpenAI 音声文字起こし API（whisper-1、gpt-4o-transcribe）による言語判定と文字起こし
+- 音声認識テキストが得られない場合の、OpenAI 音声文字起こし API（gpt-transcribe）による文字起こしと言語判定
 - OpenAI Responses API による翻訳とバックトランスレーション
 - 文字の入力（原文が空の状態からの入力と、原文の編集）を確定したときの翻訳（録音中の入力中の翻訳はしません）
 - カメラで撮った文字の翻訳（メニュー、看板などの写真の文字を、OpenAI Responses API で行ごとに読み取って訳します。選んだ写真は翻訳のために OpenAI に送り、サーバーには残しません）
-- OpenAI Audio Speech API による翻訳文の読み上げ（500 文字まで。500 文字を超える翻訳の結果は、全文を表示しますが読み上げはできません）
+- OpenAI Realtime API による翻訳文の読み上げ（500 文字まで。500 文字を超える翻訳の結果は、全文を表示しますが読み上げはできません）
 - 画面内の会話履歴表示
+- 使いすぎを防ぐ制限（1日の利用量、短時間の回数、同時の処理数）
 
 ## 技術スタック
 
 - Frontend: React, TypeScript, Vite
 - Backend: Go, net/http
-- AI: OpenAI Responses API, OpenAI Audio Transcriptions API (whisper-1, gpt-4o-transcribe), OpenAI Audio Speech API
+- AI: OpenAI Responses API, OpenAI Audio Transcriptions API (gpt-transcribe), OpenAI Realtime API (gpt-realtime-2.1-mini)
 - Infrastructure: Docker Compose, VPS, HTTPS
 - CI/CD: GitHub Actions
 - Monitoring: Uptime Kuma, Discord Webhook
@@ -54,7 +55,7 @@ flowchart LR
     Frontend -->|POST /api/tts text| Backend
     Backend -->|language detection / transcription| Transcriptions[OpenAI Audio Transcriptions API]
     Backend -->|translation / back translation| Responses[OpenAI Responses API]
-    Backend -->|speech synthesis| Speech[OpenAI Audio Speech API]
+    Backend -->|speech synthesis| Speech[OpenAI Realtime API]
   end
 
   subgraph Release[Release Management]
@@ -192,10 +193,10 @@ cp .env.example .env
 
 ```env
 OPENAI_API_KEY=sk-...
-OPENAI_MODEL=gpt-4o-mini
+OPENAI_MODEL=gpt-6-luna
 ```
 
-`.env` を読むのは Docker Compose の変数置換だけで、Backend 自身は `.env` を読み込みません。`docker-compose.yml` は `.env` の値のうち `OPENAI_API_KEY` と `OPENAI_MODEL` を backend に渡します。翻訳の debug log を出す `DEBUG_TRANSLATION` は `docker-compose.yml` で渡していないため、本番を含む Compose の起動では debug log は出力されません（ローカルで有効にする方法は [docs/development.md](docs/development.md) を参照）。`OPENAI_TTS_MODEL`、`OPENAI_TTS_VOICE`、`WHISPER_MODEL` は `.env` に書いても、どの起動方法でも反映されません。これらはホスト上で Backend を直接実行する場合に、シェルの環境変数として渡したときだけ反映されます。未設定時は Backend の既定値（`gpt-4o-mini-tts`、`marin`、`gpt-4o-transcribe`）が使われます。`.env.example` ではこの 3 つをコメントアウトして記載しています。写真の翻訳に使う `OPENAI_VISION_MODEL` と `OPENAI_VISION_REASONING_EFFORT` も同じく `docker-compose.yml` で渡していないため、Compose の起動では Backend の既定値（`gpt-6-luna`、`none`）が使われます（`.env.example` にコメントアウトして記載しています）。
+`.env` を読むのは Docker Compose の変数置換だけで、Backend 自身は `.env` を読み込みません。`docker-compose.yml` は、API キー、翻訳・文字起こし・読み上げのモデル、回数の制限の値を backend に渡します（一覧は [docs/docker.md](docs/docker.md) の「7. 環境変数」）。`OPENAI_VISION_MODEL`、`OPENAI_VISION_REASONING_EFFORT`、`DEBUG_TRANSLATION` は `docker-compose.yml` が backend に渡していないため、`.env` に書いても反映されず、Backend の既定値が使われます。これらはホスト上で Backend を直接実行する場合に、シェルの環境変数として渡したときだけ反映されます。詳しくは [docs/development.md](docs/development.md) を参照してください。
 
 Docker Compose で frontend/backend を起動します。
 
@@ -203,7 +204,9 @@ Docker Compose で frontend/backend を起動します。
 docker compose up -d --build frontend backend
 ```
 
-`backend-dev` には `profiles: ["dev"]` が付いているため、サービス名を指定しない `docker compose up` でも build・起動の対象にならず、`frontend` と `backend` だけが起動します。`backend-dev` は `docker compose run --rm backend-dev ...` で使います（`--profile` の指定は不要です）。
+`frontend` は、ビルドしたファイルを nginx で配ります。ソースの変更をすぐ画面に反映したいときは、開発用の `frontend-dev`（`docker compose up -d backend frontend-dev`、http://localhost:5175 ）を使います。
+
+`backend-dev` と `frontend-dev` には `profiles: ["dev"]` が付いているため、サービス名を指定しない `docker compose up` でも build・起動の対象にならず、`frontend` と `backend` だけが起動します。`backend-dev` は `docker compose run --rm backend-dev ...` で使います（`--profile` の指定は不要です）。
 
 | URL | 用途 |
 | --- | --- |

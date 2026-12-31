@@ -14,7 +14,7 @@ Backend の主な役割は次のとおりです。
 - OpenAI の音声文字起こし API を使って言語判定と文字起こしを行う
 - OpenAI Responses API を使って翻訳とバックトランスレーションを行う
 - 必要な場合に固有名詞保護を適用する
-- OpenAI Audio Speech API を使って TTS を行う
+- OpenAI Realtime API を使って TTS を行う
 - OpenAI API キーを Backend 側だけで扱う
 
 ## 2. API 一覧
@@ -101,8 +101,12 @@ JSON error response は次の形式です。`error` は人が読む文、`code` 
 | `no_text_found` | 422 | `/api/photo` で、写真から文字を読み取れなかった |
 | `photo_too_much_text` | 422 | `/api/photo` で、写真の文字が多く、出力が `max_output_tokens` で打ち切られた |
 | `proper_noun_protection_failed` | 502 | 固有名詞保護のプレースホルダ検証が再試行後も失敗（`error` も `proper_noun_protection_failed`） |
-| `upstream_error` | 502 | OpenAI の呼び出しの失敗（下の3つ以外） |
-| `service_unavailable` | 503 | OpenAI の支出上限やクレジットの枯渇（`insufficient_quota`、`organization_spend_limit_exceeded`、`project_spend_limit_exceeded`、`credit_balance_exhausted`、`organization_usage_limit_exceeded`、`billing_hard_limit_reached`） |
+| `upstream_error` | 502 | OpenAI の呼び出しの失敗（下の `service_unavailable`、`upstream_busy`、`timeout` 以外） |
+| `rate_limited` | 429 | 全体の流量の制限、または IP ごとの制限（`Retry-After` は 5 秒。1時間の制限は 60 秒） |
+| `busy` | 503 | OpenAI を使う処理が同時に 4 つ動いている（`Retry-After` は 1 秒） |
+| `daily_limit_reached` | 429 | 1日の枠を使い切った（`Retry-After` は次の日本時間の0時までの秒数） |
+| `forbidden` | 403 | IP ごとの制限が有効で、信頼する proxy を通っていない |
+| `service_unavailable` | 503 | 1日の枠のファイルを読み書きできない。または、OpenAI の支出上限やクレジットの枯渇（`insufficient_quota`、`organization_spend_limit_exceeded`、`project_spend_limit_exceeded`、`credit_balance_exhausted`、`organization_usage_limit_exceeded`、`billing_hard_limit_reached`） |
 | `upstream_busy` | 503 | OpenAI の一時的な rate limit（上の支出上限など以外の 429）。OpenAI の `Retry-After` が 1 から 60 秒なら、その値を `Retry-After` で返す |
 | `timeout` | 504 | Backend 自身の処理の deadline に達した |
 | `internal_error` | 500 | `OPENAI_API_KEY` が未設定など、Backend の内部の問題 |
@@ -112,6 +116,10 @@ JSON error response は次の形式です。`error` は人が読む文、`code` 
   - 一時的な rate limit：時間をおけば（OpenAI の `Retry-After` の後なら）再試行できます。ただし Backend の中では再試行せず、503 `upstream_busy` として返し、再実行は利用者の操作に任せます
 - 応答には、金額や OpenAI の内部のエラーコードを含めません
 - Frontend は `error` が `language_mismatch` かどうかで言語不明の表示をし、それ以外は `code` で表示を決めます。`error` の文字列、`code`、status は利用者に表示しません（[10. Frontend からの利用](#10-frontend-からの利用)、[ui.md](ui.md)）
+
+### 回数の制限
+
+OpenAI を使う4つの API（`/api/interpret`、`/api/translate`、`/api/tts`、`/api/photo`）には、全体で毎分 20 回（続けて 10 回まで）、同時に 4 つまで、1日 400 単位までの制限があります。数値は環境変数で変えられます。単位の数え方と、IP ごとの制限（既定は無効）は [rate-limit-design.md](rate-limit-design.md) の「10. 実装で決めた値」を参照してください。`/health` は対象外です。
 
 ### 処理の deadline とキャンセル
 
@@ -135,14 +143,14 @@ JSON error response は次の形式です。`error` は人が読む文、`code` 
 | API | 最大回数 | 内訳 |
 | --- | --- | --- |
 | `/api/translate` | 4 回 | 固有名詞保護の経路：翻訳、その再試行、バックトランスレーション、その再試行（再試行はそれぞれ1回まで）。保護しない経路は2回（言語判定を含む翻訳、バックトランスレーション） |
-| `/api/interpret`（`transcript` なし） | 6 回 | 言語判定、文字起こし、翻訳の処理（最大4回） |
+| `/api/interpret`（`transcript` なし） | 5 回 | 文字起こし（言語判定を兼ねる）、翻訳の処理（最大4回） |
 | `/api/interpret`（`transcript` あり） | 4 回 | 翻訳の処理（最大4回） |
 | `/api/tts` | 1 回 | TTS |
 | `/api/photo` | 1 回 | 写真の文字の読み取りと翻訳（再試行しない） |
 
 1回の Responses API の呼び出しに送る入力全体（固定の prompt、固有名詞の置換の後のテキスト、再試行の prompt を含む）の大きさは、次の2つに分けて確かめています（[rate-limit-design.md](rate-limit-design.md) の 5.3）。
 
-- 常に成り立つ上限：UTF-8 のバイト数です。GPT-4o の tokenizer（`o200k_base`）は byte-level BPE なので、トークン数はバイト数を超えません。入力 500 文字の場合に入力全体が 9,000 バイト以下であることを、テスト（`TestResponsesAPI_InputSizeFor500Characters`）で確かめています
+- 常に成り立つ上限：UTF-8 のバイト数です。GPT-4o の tokenizer（`o200k_base`）は byte-level BPE なので、トークン数はバイト数を超えません（この項の数字は GPT-4o で測ったもので、`gpt-6-luna` では測り直していません）。入力 500 文字の場合に入力全体が 9,000 バイト以下であることを、テスト（`TestResponsesAPI_InputSizeFor500Characters`）で確かめています
 - 測定した例の中の最大：2,870 トークン（7,404 バイト）です。互いに異なる 164 個の固有名詞を「と」でつないだ 499 文字の入力で、プレースホルダがすべて欠けた応答の後の再試行の入力です。テストの mock で記録した実際の入力を、`o200k_base` で数えました。これは測定した例の中の最大で、常に成り立つ上限ではありません
 
 固有名詞保護の経路から保護しない経路へのフォールバックは、OpenAI を呼ぶ前（固有名詞の抽出の段階）にだけ起こるので、2つの経路の回数は足し合わされません。
@@ -245,15 +253,15 @@ Response 例:
 | 経路 | 条件 | 翻訳元の決定 | 原文 |
 | --- | --- | --- | --- |
 | transcript 経路 | `transcript` が空でない | `speaker` が `myLanguage.id` に一致すれば `myLanguage` を翻訳元、`theirLanguage.id` に一致すれば `theirLanguage` を翻訳元にする。どちらにも一致しなければ HTTP 400 `invalid speaker` | `transcript` |
-| Whisper 経路 | `transcript` がない、または空白のみ | `whisper-1` で判定した言語を `myLanguage`、`theirLanguage` の順に照合する。どちらにも一致しなければ HTTP 422 `language_mismatch` | `WHISPER_MODEL` による文字起こし結果 |
+| 文字起こし経路 | `transcript` がない、または空白のみ | 文字起こしで判定した言語を `myLanguage`、`theirLanguage` と照合する。どちらにも一致しなければ HTTP 422 `language_mismatch` | 文字起こし結果 |
 
-Whisper 経路では `speaker` を翻訳元の決定に使いません（送られた場合は、選択言語のどちらかであることだけを確かめます）。Whisper 経路の処理は次のとおりです。
+文字起こし経路の処理は次のとおりです。
 
-1. `whisper-1`（`response_format=verbose_json`）に音声を送り、言語を判定する。呼び出しに失敗した場合、または判定言語が空の場合は HTTP 502 `language detection failed` を返す
-2. 判定言語を `whisperLangMatches` で選択言語と照合する。`whisperLangMatches` は `japanese` などの言語名と `ja` などの ISO コードの両方に対応し、`zh` は `zh-CN`、`zh-TW` に一致する
-3. `WHISPER_MODEL`（未設定時は `gpt-4o-transcribe`）に音声を送り、文字起こしする。このとき翻訳元言語 ID の `-` より前の部分（`zh-CN` なら `zh`）を `language` として送り、言語別のプロンプト（`whisperPrompts`）を `prompt` として送る。失敗した場合は HTTP 502 `transcription failed` を返す
+1. `OPENAI_TRANSCRIBE_MODEL`（未設定時は `gpt-transcribe`）に音声を1回だけ送る。選択した2言語を `languages[]`、2言語分のプロンプト（`transcribePrompts`）を `prompt` として送る。失敗した場合と、文字が空の場合は HTTP 502 `transcription failed` を返す
+2. 応答の `languages` の言語コードを選択言語と照合する（`resolveSpokenLanguage`）。地域まで同じものを優先し、なければ地域を除いて比べる（`zh` は `zh-CN`、`zh-TW` の両方に一致する）
+3. 片方だけに一致すれば、それを翻訳元にする。両方に一致したとき（`zh-CN` と `zh-TW` の組で `zh` が返ったときなど）と、言語が返らなかったときは、`speaker` を翻訳元にする。`speaker` もなければ HTTP 502 `language detection failed` を返す
 
-transcript 経路と Whisper 経路のどちらでも、翻訳元と翻訳先が決まった後に固有名詞保護の適用条件を判定します。固有名詞保護を使わない場合（この文書では「保護なし経路」と呼びます）は、翻訳 prompt で翻訳結果のテキストだけを返すよう指示して翻訳し、続けて別 prompt でバックトランスレーションを実行します。保護なし経路の `ttsText` は `translatedText` と同じです。
+transcript 経路と 文字起こし経路のどちらでも、翻訳元と翻訳先が決まった後に固有名詞保護の適用条件を判定します。固有名詞保護を使わない場合（この文書では「保護なし経路」と呼びます）は、翻訳 prompt で翻訳結果のテキストだけを返すよう指示して翻訳し、続けて別 prompt でバックトランスレーションを実行します。保護なし経路の `ttsText` は `translatedText` と同じです。
 
 ### 固有名詞保護との関係
 
@@ -375,7 +383,7 @@ Response 例:
 | Path | `/api/tts` |
 | 目的 | テキストを読み上げ音声に変換する |
 | Request Content-Type | `application/json` |
-| Response Content-Type | `audio/mpeg` |
+| Response Content-Type | `audio/wav`（24 kHz、16 bit、モノラル） |
 
 Request body:
 
@@ -391,17 +399,17 @@ Request 例:
 }
 ```
 
-成功時は OpenAI Audio Speech API から返った音声 bytes を `audio/mpeg` として返します。
+OpenAI Realtime API から返った PCM に WAV のヘッダを付けて、`audio/wav` として返します。提供元は `TTS_PROVIDER`（今は `openai` だけ）で選びます。提供元を替えると Content-Type も変わりえますが、Frontend は `decodeAudioData` で形式を判定するので変更は要りません。
 
-OpenAI Audio Speech API へ送る値は次のとおりです。
+OpenAI Realtime API へは、WebSocket で `response.create` を1回送ります。会話用のモデルなので、文をそのまま読むこと、答えないことを `instructions`（`ttsInstructions`）で指示します。主な値は次のとおりです。
 
 | Field | 値 |
 | --- | --- |
-| `model` | `OPENAI_TTS_MODEL`。未設定時は `gpt-4o-mini-tts` |
+| `model` | `OPENAI_TTS_MODEL`。未設定時は `gpt-realtime-2.1-mini` |
 | `input` | request body の `text` |
 | `voice` | `OPENAI_TTS_VOICE`。未設定時は `marin` |
 
-OpenAI Audio Speech API の呼び出しに失敗した場合は HTTP 502 で `tts failed` を返します。OpenAI の支出上限、一時的な rate limit、deadline の扱いは [3. 共通仕様](#3-共通仕様) のとおりです。
+OpenAI Realtime API の呼び出しに失敗した場合は HTTP 502 で `tts failed` を返します。OpenAI の支出上限、一時的な rate limit、deadline の扱いは [3. 共通仕様](#3-共通仕様) のとおりです。
 
 ## 8. POST /api/photo
 
@@ -548,9 +556,9 @@ Backend は出力を次のとおり確かめ、どれかに当てはまれば 50
 | `myLanguage` か `theirLanguage` が対応言語でない、または同じ言語 | 400 | `{"error":"invalid languages","code":"invalid_request"}` |
 | `transcript` が 500 文字を超える | 400 | `{"error":"text must be at most 500 characters","code":"input_too_large"}` |
 | `speaker` が選択言語のどちらにも一致しない（`transcript` がある場合は、`speaker` がない場合も） | 400 | `{"error":"invalid speaker","code":"invalid_request"}` |
-| `whisper-1` の呼び出し失敗、または判定言語が空 | 502 | `{"error":"language detection failed","code":"upstream_error"}` |
+| 言語が判定されず、`speaker` もない（または選択言語の両方に一致し、`speaker` もない） | 502 | `{"error":"language detection failed","code":"upstream_error"}` |
 | 判定言語が選択言語のどちらにも一致しない | 422 | `{"error":"language_mismatch","code":"language_mismatch"}` |
-| 文字起こしの呼び出し失敗 | 502 | `{"error":"transcription failed","code":"upstream_error"}` |
+| 文字起こしの呼び出し失敗、または文字が空 | 502 | `{"error":"transcription failed","code":"upstream_error"}` |
 | 翻訳またはバックトランスレーションの OpenAI Responses API 呼び出し失敗（出力が `max_output_tokens` で打ち切られた場合を含む） | 502 | `{"error":"translation failed","code":"upstream_error"}` |
 | 固有名詞保護のプレースホルダ検証が再試行後も失敗 | 502 | `{"error":"proper_noun_protection_failed","code":"proper_noun_protection_failed"}` |
 | OpenAI の支出上限、クレジットの枯渇 | 503 | `{"error":"service unavailable","code":"service_unavailable"}` |
@@ -593,7 +601,7 @@ Backend は出力を次のとおり確かめ、どれかに当てはまれば 50
 | request body の JSON decode 失敗（未知のフィールド、2つ目の値を含む） | 400 | `{"error":"invalid request body","code":"invalid_request"}` |
 | `text` が空白のみ | 400 | `{"error":"text is required","code":"invalid_request"}` |
 | `text` が 500 文字を超える | 400 | `{"error":"text must be at most 500 characters","code":"input_too_large"}` |
-| OpenAI Audio Speech API 呼び出し失敗 | 502 | `{"error":"tts failed","code":"upstream_error"}` |
+| OpenAI Realtime API 呼び出し失敗 | 502 | `{"error":"tts failed","code":"upstream_error"}` |
 | OpenAI の支出上限、クレジットの枯渇 | 503 | `{"error":"service unavailable","code":"service_unavailable"}` |
 | OpenAI の一時的な rate limit | 503 | `{"error":"upstream busy","code":"upstream_busy"}` |
 | 処理の deadline（25 秒）に達した | 504 | `{"error":"request timed out","code":"timeout"}` |
@@ -659,14 +667,15 @@ Frontend の API 呼び出しは `frontend/src/pages/InterpreterPage.tsx` に実
 | --- | --- | --- |
 | `input_too_large` | `input_too_large` | 入力が長すぎます<br>短くしてもう一度お試しください |
 | `service_unavailable` | `service_unavailable` | 現在サービスを利用できません |
-| `upstream_busy` | `upstream_busy` | 混み合っています<br>しばらくしてからお試しください |
+| `upstream_busy`、`rate_limited`、`busy` | `upstream_busy` | 混み合っています<br>しばらくしてからお試しください |
+| `daily_limit_reached` | `daily_limit_reached` | 本日の利用上限に達しました<br>明日またお試しください |
 | `timeout` | `timeout` | 処理に時間がかかっています<br>もう一度お試しください |
 | `no_text_found` | `no_text_found` | 写真から文字を読み取れませんでした |
 | `photo_too_much_text` | `photo_too_much_text` | 写真の文字が多すぎます<br>訳したいところを撮り直してください |
 
 写真の翻訳（`/api/photo`）の成功の応答では、原文のカードに `sourceText`、翻訳のカードに行の一覧（元の行と訳の行を1組ずつ）を出し、`ttsText` を読み上げ用テキストにします。逆翻訳は出しません。`/api/photo` の 413 は、`code` を見ずに「写真が大きすぎます」「別の写真でお試しください」の2行（`photo_too_large`）を表示します。縮めた写真が品質 0.6 でも 1,032,192 バイトを超える場合は、`/api/photo` を呼ばずに同じ文言を表示します。写真を開けない、縮められない（前処理の失敗）場合は「写真を開けませんでした」「別の写真でお試しください」の2行（`photo_load_failed`）です。`/api/photo` のネットワークのエラーは `generic_error`、Frontend の timeout は `request_timeout` で、`photo_load_failed` にはしません（[ui.md](ui.md) の「8. 写真の翻訳」）。
 
-TTS 再生は読み上げボタンから実行されます。Frontend は `/api/tts` の `audio/mpeg` response を `arrayBuffer()` で受け取り、`AudioContext` の `decodeAudioData` と `AudioBufferSourceNode` で再生します（`<audio>` は使いません。[speech-flow.md](speech-flow.md) の「9. TTS」）。iPhone のマナーモードでも鳴るよう、再生の前に、音の扱い（`navigator.audioSession.type`）を `play-and-record` と宣言します（対応していないブラウザでは何もしません。Backend の API は変わりません）。読み上げる文字が取っておいた音声の文字と同じときは、`/api/tts` と `decodeAudioData` を呼ばずに、取っておいた `AudioBuffer` を再生します。
+TTS 再生は読み上げボタンから実行されます。Frontend は `/api/tts` の `audio/wav` response を `arrayBuffer()` で受け取り、`AudioContext` の `decodeAudioData` と `AudioBufferSourceNode` で再生します（`<audio>` は使いません。[speech-flow.md](speech-flow.md) の「9. TTS」）。iPhone のマナーモードでも鳴るよう、再生の前に、音の扱い（`navigator.audioSession.type`）を `play-and-record` と宣言します（対応していないブラウザでは何もしません。Backend の API は変わりません）。読み上げる文字が取っておいた音声の文字と同じときは、`/api/tts` と `decodeAudioData` を呼ばずに、取っておいた `AudioBuffer` を再生します。
 
 `/api/tts` の 500 文字の上限は、読み上げる翻訳の結果（`ttsText`）に掛かります。500 文字を超える翻訳の結果も、画面には全文を表示しますが、読み上げはできません。Frontend は読み上げボタンが押されたときに `ttsText` の文字数を数え、500 文字を超える場合は `/api/tts` を呼ばずに「この翻訳は長すぎます」「読み上げは500文字までです」の2行（`tts_too_long`）を選んだ2つの言語で表示します。数え方は Backend と同じく、前後の空白を除かずに Unicode のコードポイント単位です（`frontend/src/api.ts` の `isTooLongForTts`。上限の値 `TTS_MAX_CHARS` は Backend の `maxTextRunes` と同じ値にする必要があります）。Backend の上限は費用を守るためのもので、Frontend の確認があっても残します。`/api/tts` が `input_too_large` を返した場合も、同じ文言を表示します。
 
@@ -676,20 +685,19 @@ Backend は OpenAI API を 3 系統で使います。
 
 | 用途 | API | endpoint | モデル |
 | --- | --- | --- | --- |
-| 言語判定（`/api/interpret` の Whisper 経路） | Audio Transcriptions API | `/v1/audio/transcriptions` | `whisper-1` 固定（環境変数で変更不可） |
-| 文字起こし（`/api/interpret` の Whisper 経路） | Audio Transcriptions API | `/v1/audio/transcriptions` | `WHISPER_MODEL`。未設定時は `gpt-4o-transcribe` |
-| 翻訳 | Responses API | `/v1/responses` | `OPENAI_MODEL`。未設定時は `gpt-4o-mini` |
-| バックトランスレーション | Responses API | `/v1/responses` | `OPENAI_MODEL`。未設定時は `gpt-4o-mini` |
+| 文字起こしと言語判定（`/api/interpret` の文字起こし経路） | Audio Transcriptions API | `/v1/audio/transcriptions` | `OPENAI_TRANSCRIBE_MODEL`。未設定時は `gpt-transcribe` |
+| 翻訳 | Responses API | `/v1/responses` | `OPENAI_MODEL`。未設定時は `gpt-6-luna` |
+| バックトランスレーション | Responses API | `/v1/responses` | `OPENAI_MODEL`。未設定時は `gpt-6-luna` |
 | 写真の文字の読み取りと翻訳（`/api/photo`） | Responses API | `/v1/responses` | `OPENAI_VISION_MODEL`。未設定時は `gpt-6-luna`。推論の度合いは `OPENAI_VISION_REASONING_EFFORT`（未設定時は `none`） |
-| TTS | Audio Speech API | `/v1/audio/speech` | `OPENAI_TTS_MODEL`。未設定時は `gpt-4o-mini-tts` |
+| TTS | Realtime API | `/v1/realtime`（WebSocket） | `OPENAI_TTS_MODEL`。未設定時は `gpt-realtime-2.1-mini` |
 
-Audio Transcriptions API 呼び出し（`callWhisper`）では、multipart form で `file`、`model`、`response_format` を送り、指定がある場合は `language` と `prompt` も送ります。`response_format` はモデル名が `whisper-1` のときだけ `verbose_json`、それ以外は `json` です。成功時は response の `text` と `language` を使います。HTTP 200 以外、JSON decode 失敗、HTTP client の失敗は呼び出し失敗として扱います。
+Audio Transcriptions API 呼び出し（`callTranscribe`）では、multipart form で `file`、`model`、`response_format`（`json`）、`languages[]`、`prompt` を送ります。成功時は response の `text` と `languages` を使います。HTTP 200 以外、JSON decode 失敗、HTTP client の失敗は呼び出し失敗として扱います。
 
-Responses API 呼び出しでは、request body に `model`、`input`、`max_output_tokens`（1024）を送ります。成功時は response の `output[0].content[0].text` を使います。HTTP 200 以外、JSON decode 失敗、空 response、`status` が `completed` 以外（`max_output_tokens` で打ち切られた `incomplete` など）は呼び出し失敗として扱います。成功は `status` が `completed` の場合だけです。応答に `status` がない場合や、空の値や `null` の場合も、出力の文字列があっても失敗として扱います（完了したことが確かめられないため）。ログには、`status` がない場合は `status=missing` と出し、出力の文字列は出しません。`/api/photo` の Responses API 呼び出し（`callOpenAIVision`）は、画像、Structured Outputs、推論の度合いを送り、`max_output_tokens` を 4096 にします（[8. POST /api/photo](#8-post-apiphoto)）。
+Responses API 呼び出しでは、request body に `model`、`input`、`reasoning.effort`（`none`。`gpt-4` で始まるモデルのときは送らない）、`max_output_tokens`（1024）を送ります。成功時は response の `output` の中の最初の空でない `output_text` を使います。HTTP 200 以外、JSON decode 失敗、空 response、`status` が `completed` 以外（`max_output_tokens` で打ち切られた `incomplete` など）は呼び出し失敗として扱います。成功は `status` が `completed` の場合だけです。応答に `status` がない場合や、空の値や `null` の場合も、出力の文字列があっても失敗として扱います（完了したことが確かめられないため）。ログには、`status` がない場合は `status=missing` と出し、出力の文字列は出しません。`/api/photo` の Responses API 呼び出し（`callOpenAIVision`）は、画像、Structured Outputs、推論の度合いを送り、`max_output_tokens` を 4096 にします（[8. POST /api/photo](#8-post-apiphoto)）。
 
 `OPENAI_VISION_MODEL` と `OPENAI_VISION_REASONING_EFFORT` は、`docker-compose.yml` が backend に渡していません。そのため、Compose で起動した Backend（本番とステージングを含む）は、未設定時の値（`gpt-6-luna`、`none`）で動きます。
 
-Audio Speech API 呼び出しでは、request body に `model`、`input`、`voice` を送ります。成功時は response body をそのまま `audio/mpeg` として Frontend に返します。HTTP 200 以外または HTTP client の失敗は `tts failed` になります。
+Realtime API 呼び出し（`openAIRealtimeTTS`）では、`response.done` の `status` が `completed` で、音声がある場合だけを成功とします。`error` イベント、`completed` 以外の `status`、途中の切断、10 MiB を超える音声は `tts failed` になります（支出上限と rate limit の `code` は、HTTP のエラーと同じ応答に変換します）。モデルが返す「読んだ文」と元の文が一致したかどうかだけを、ログに `spoken_match=yes/no/unknown` と出します（文そのものは出しません）。
 
 ## 12. 関連ドキュメント
 
