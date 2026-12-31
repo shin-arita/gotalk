@@ -13,3 +13,9 @@ services:
     pull_policy: never
     build: !reset null
     restart: "no"
+    environment:
+      # deploy/server/nginx が付けた X-Real-IP だけを信じて、IP ごとの制限をかける。.env では外せない
+      - TRUST_PROXY_IP_HEADER=true
+      - TRUSTED_PROXY_CIDRS=172.16.0.0/12
+      - IP_RATE_LIMIT_PER_MINUTE=10
+      - IP_RATE_LIMIT_PER_HOUR=60

@@ -19,7 +19,7 @@ case "$*" in
     if [ -f "$FAKE/wrong-image" ]; then FRONTEND_IMAGE=other; fi
     printf 'frontend id-of-%s\nbackend id-of-%s\n' "$FRONTEND_IMAGE" "$BACKEND_IMAGE" >"$FAKE/up"
     echo no >"$FAKE/restart"
-    echo "ports $FRONTEND_PORT $BACKEND_PORT prefix $CONTAINER_PREFIX" >>"$FAKE/calls"
+    echo "ports $FRONTEND_PORT $BACKEND_PORT prefix $CONTAINER_PREFIX month $MONTHLY_QUOTA_UNITS" >>"$FAKE/calls"
     # 確かめの途中で処理が落ちる場合
     if [ -f "$FAKE/kill" ]; then kill -"$(cat "$FAKE/kill")" "$PPID"; sleep 0.2; fi
     [ ! -f "$FAKE/fail-up" ] ;;

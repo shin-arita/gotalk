@@ -106,7 +106,8 @@ JSON error response は次の形式です。`error` は人が読む文、`code` 
 | `busy` | 503 | OpenAI を使う処理が同時に 4 つ動いている（`Retry-After` は 1 秒） |
 | `daily_limit_reached` | 429 | 1日の枠を使い切った（`Retry-After` は次の日本時間の0時までの秒数） |
 | `forbidden` | 403 | IP ごとの制限が有効で、信頼する proxy を通っていない |
-| `service_unavailable` | 503 | 1日の枠のファイルを読み書きできない。または、OpenAI の支出上限やクレジットの枯渇（`insufficient_quota`、`organization_spend_limit_exceeded`、`project_spend_limit_exceeded`、`credit_balance_exhausted`、`organization_usage_limit_exceeded`、`billing_hard_limit_reached`） |
+| `monthly_limit_reached` | 429 | 1か月の枠を使い切った（`Retry-After` は次の月の始まり（UTC）までの秒数） |
+| `service_unavailable` | 503 | 枠のファイルを読み書きできない。または、OpenAI の支出上限やクレジットの枯渇（`insufficient_quota`、`organization_spend_limit_exceeded`、`project_spend_limit_exceeded`、`credit_balance_exhausted`、`organization_usage_limit_exceeded`、`billing_hard_limit_reached`） |
 | `upstream_busy` | 503 | OpenAI の一時的な rate limit（上の支出上限など以外の 429）。OpenAI の `Retry-After` が 1 から 60 秒なら、その値を `Retry-After` で返す |
 | `timeout` | 504 | Backend 自身の処理の deadline に達した |
 | `internal_error` | 500 | `OPENAI_API_KEY` が未設定など、Backend の内部の問題 |
@@ -119,7 +120,7 @@ JSON error response は次の形式です。`error` は人が読む文、`code` 
 
 ### 回数の制限
 
-OpenAI を使う4つの API（`/api/interpret`、`/api/translate`、`/api/tts`、`/api/photo`）には、全体で毎分 20 回（続けて 10 回まで）、同時に 4 つまで、1日 400 単位までの制限があります。数値は環境変数で変えられます。単位の数え方と、IP ごとの制限（既定は無効）は [rate-limit-design.md](rate-limit-design.md) の「10. 実装で決めた値」を参照してください。`/health` は対象外です。
+OpenAI を使う4つの API（`/api/interpret`、`/api/translate`、`/api/tts`、`/api/photo`）には、全体で毎分 20 回（続けて 20 回まで）、同時に 4 つまで、1日 400 単位、1か月 3,000 単位（ステージングは 1,000 単位）までの制限があります。数値は環境変数で変えられます。単位の数え方と、IP ごとの制限（手元では無効、サーバーでは有効）は [rate-limit-design.md](rate-limit-design.md) の「10. 実装で決めた値」を参照してください。`/health` は対象外です。
 
 ### 処理の deadline とキャンセル
 
@@ -670,6 +671,7 @@ Frontend の API 呼び出しは `frontend/src/pages/InterpreterPage.tsx` に実
 | `service_unavailable` | `service_unavailable` | 現在サービスを利用できません |
 | `upstream_busy`、`rate_limited`、`busy` | `upstream_busy` | 混み合っています<br>しばらくしてからお試しください |
 | `daily_limit_reached` | `daily_limit_reached` | 本日の利用上限に達しました<br>明日またお試しください |
+| `monthly_limit_reached` | `monthly_limit_reached` | 今月の利用上限に達しました<br>来月またお試しください |
 | `timeout` | `timeout` | 処理に時間がかかっています<br>もう一度お試しください |
 | `no_text_found` | `no_text_found` | 写真から文字を読み取れませんでした |
 | `photo_too_much_text` | `photo_too_much_text` | 写真の文字が多すぎます<br>訳したいところを撮り直してください |

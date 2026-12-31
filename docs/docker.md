@@ -45,7 +45,7 @@ flowchart LR
 
 ## 3. docker-compose 構成
 
-`docker-compose.yml` は `services` と、1日の枠を保存する volume `gotalk-quota` を定義しています。明示的な top-level `networks` は定義されていません。
+`docker-compose.yml` は `services` と、1日と1か月の枠を保存する volume `gotalk-quota` を定義しています。明示的な top-level `networks` は定義されていません。
 
 | Service | profiles | image | build | ports | environment | volumes | network |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -153,7 +153,7 @@ environment:
   # ほかは「7. 環境変数」を参照
 ```
 
-1日の枠の使用量は、volume `gotalk-quota` の `/data/quota.json` に保存します。コンテナを作り直しても引き継ぎます。
+1日と1か月の枠の使用量は、volume `gotalk-quota` の `/data/quota.json` に保存します。コンテナを作り直しても引き継ぎます。
 
 `backend` には `stop_grace_period: 30s` を設定しています。Backend は `SIGTERM` を受けると、処理中のリクエストを最大 25 秒待ってから終了するので（graceful shutdown）、Docker Compose の停止の猶予（既定は 10 秒）をそれより長くしています。
 
@@ -207,9 +207,9 @@ docker compose run --rm backend-dev go test ./...
 | `TTS_PROVIDER` | Compose が `backend` に渡す | 読み上げの提供元（今は `openai` だけ） | `openai` |
 | `OPENAI_TTS_MODEL` | Compose が `backend` に渡す | 読み上げの model（Realtime API で使えるもの） | `gpt-realtime-2.1-mini` |
 | `OPENAI_TTS_VOICE` | Compose が `backend` に渡す | 読み上げの voice | `marin` |
-| `DAILY_QUOTA_UNITS`、`RATE_LIMIT_PER_MINUTE`、`RATE_LIMIT_BURST`、`MAX_CONCURRENT_REQUESTS`、`QUOTA_*` | Compose が `backend` に渡す | 回数の制限（[rate-limit-design.md](rate-limit-design.md) の「10. 実装で決めた値」） | 同左の既定値 |
-| `TRUST_PROXY_IP_HEADER`、`TRUSTED_PROXY_CIDRS`、`IP_RATE_LIMIT_*` | Compose が `backend` に渡す | IP ごとの制限。nginx で `X-Real-IP` を付けてから有効にする | 無効 |
-| `QUOTA_FILE` | Compose が `backend` に `/data/quota.json`（volume `gotalk-quota`）、`backend-dev` に `/tmp/quota.json` を渡す | 1日の枠の使用量を保存するファイル。書けないと、OpenAI を使う API は 503 になる | `/data/quota.json` |
+| `DAILY_QUOTA_UNITS`、`RATE_LIMIT_PER_MINUTE`、`RATE_LIMIT_BURST`、`MAX_CONCURRENT_REQUESTS`、`MONTHLY_QUOTA_UNITS` | Compose が `backend` に渡す | 回数の制限（[rate-limit-design.md](rate-limit-design.md) の「10. 実装で決めた値」） | 同左の既定値 |
+| `TRUST_PROXY_IP_HEADER`、`TRUSTED_PROXY_CIDRS`、`IP_RATE_LIMIT_*` | Compose が `backend` に渡す | IP ごとの制限。サーバーでは `deploy/compose.release.yml` が有効にし、`.env` では外せない | 無効 |
+| `QUOTA_FILE` | Compose が `backend` に `/data/quota.json`（volume `gotalk-quota`）、`backend-dev` に `/tmp/quota.json` を渡す | 1日と1か月の枠の使用量を保存するファイル。書けないと、OpenAI を使う API は 503 になる | `/data/quota.json` |
 | `DEBUG_TRANSLATION` | Compose では渡さない（`backend`、`backend-dev` とも）。ローカルでの調査のときだけ、ホストで Backend を直接実行するときのシェルの環境変数か、一時的な Compose の override ファイルで渡す | 翻訳 debug log の出力制御。`true` のときだけ出力する。debug log は発話の内容を含むため、本番では有効にしない | debug log を出力しない |
 | `VITE_BACKEND_URL` | Compose が `frontend-dev` に `http://backend:8080` を渡す | Vite proxy の Backend 接続先 | `http://localhost:8080`（`frontend/vite.config.ts`） |
 | `CONTAINER_PREFIX` | Compose の変数置換だけで使う（コンテナには渡さない） | `frontend` と `backend` のコンテナの名前の前半（3.1 を参照） | `gotalk` |

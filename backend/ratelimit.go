@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"net/http"
 	"net/netip"
 	"os"
@@ -15,13 +16,12 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/time/rate"
 )
 
 // Limits shared by all requests (docs/rate-limit-design.md 5.5, 5.6 and 6): the short-term rate,
-// the number of requests using OpenAI at once, the daily quota, and the optional per-IP limits.
+// the number of requests using OpenAI at once, the quota of the day and the month, and the optional per-IP limits.
 
 // jst is fixed, so that the day does not depend on the container's timezone or tzdata.
 var jst = time.FixedZone("JST", 9*60*60)
@@ -46,12 +46,9 @@ type limitSettings struct {
 	rateBurst     int
 	concurrency   int
 
-	dailyUnits         int
-	quotaFile          string
-	responsesUnits     int
-	photoUnits         int
-	transcriptionUnits int
-	ttsRunesPerUnit    int
+	dailyUnits   int
+	monthlyUnits int
+	quotaFile    string
 
 	trustProxyIP   bool
 	trustedProxies []netip.Prefix
@@ -77,13 +74,10 @@ func loadLimitSettings() (limitSettings, error) {
 		dst  *int
 	}{
 		{"RATE_LIMIT_PER_MINUTE", 20, &s.ratePerMinute},
-		{"RATE_LIMIT_BURST", 10, &s.rateBurst},
+		{"RATE_LIMIT_BURST", 20, &s.rateBurst},
 		{"MAX_CONCURRENT_REQUESTS", 4, &s.concurrency},
 		{"DAILY_QUOTA_UNITS", 400, &s.dailyUnits},
-		{"QUOTA_UNITS_RESPONSES", 1, &s.responsesUnits},
-		{"QUOTA_UNITS_PHOTO", 3, &s.photoUnits},
-		{"QUOTA_UNITS_TRANSCRIPTION", 6, &s.transcriptionUnits},
-		{"QUOTA_TTS_CHARS_PER_UNIT", 10, &s.ttsRunesPerUnit},
+		{"MONTHLY_QUOTA_UNITS", 3000, &s.monthlyUnits},
 		{"IP_RATE_LIMIT_PER_MINUTE", 10, &s.ipPerMinute},
 		{"IP_RATE_LIMIT_PER_HOUR", 60, &s.ipPerHour},
 		{"IP_RATE_LIMIT_MAX_KEYS", 10000, &s.ipMaxKeys},
@@ -119,137 +113,175 @@ func loadLimitSettings() (limitSettings, error) {
 	return s, nil
 }
 
-// ─── OpenAI call kinds and their quota units ─────────────────────────────────
+// ─── quota of the day and the month ──────────────────────────────────────────
 
-type openAICallKind int
-
-const (
-	kindResponses openAICallKind = iota
-	kindPhoto
-	kindTranscription
-	kindTTS
-)
-
-// openAICall describes one paid call for the daily quota. runes is used only by kindTTS.
-type openAICall struct {
-	kind  openAICallKind
-	runes int
-}
-
-var (
-	responsesCall     = openAICall{kind: kindResponses}
-	photoCall         = openAICall{kind: kindPhoto}
-	transcriptionCall = openAICall{kind: kindTranscription}
-)
-
-func ttsCall(text string) openAICall {
-	return openAICall{kind: kindTTS, runes: utf8.RuneCountInString(text)}
-}
-
-// units returns the quota units of one call. One unit is about $0.001, rounded up:
-//   - Responses (gpt-6-luna, $0.10 in / $0.50 out per 1M tokens, at most 1,024 output tokens)
-//   - photo (the same model with an image and at most 4,096 output tokens)
-//   - transcription (gpt-transcribe, $0.0045 per minute)
-//   - TTS (gpt-realtime-2.1-mini, $20 per 1M audio tokens at 50 ms each = $0.0004 per second),
-//     by the length of the text: 10 characters take at most about 2.5 seconds.
-func (s limitSettings) units(c openAICall) int {
-	switch c.kind {
-	case kindPhoto:
-		return s.photoUnits
-	case kindTranscription:
-		return s.transcriptionUnits
-	case kindTTS:
-		return 1 + (c.runes+s.ttsRunesPerUnit-1)/s.ttsRunesPerUnit
-	default:
-		return s.responsesUnits
-	}
-}
-
-// ─── daily quota ─────────────────────────────────────────────────────────────
-
-// quotaError is returned when the daily quota does not allow an OpenAI call.
+// quotaError is returned when the quota does not allow an OpenAI call.
 type quotaError struct {
-	state bool // the quota file cannot be used (fail closed), not used up
-	used  int
-	limit int
+	state   bool // the quota file cannot be used (fail closed), not used up
+	monthly bool // the quota of the month, not of the day, is used up
+	used    int
+	limit   int
 }
 
 func (e *quotaError) Error() string {
-	if e.state {
-		return "daily quota state error"
+	switch {
+	case e.state:
+		return "quota state error"
+	case e.monthly:
+		return fmt.Sprintf("monthly quota reached (used=%d limit=%d)", e.used, e.limit)
+	default:
+		return fmt.Sprintf("daily quota reached (used=%d limit=%d)", e.used, e.limit)
 	}
-	return fmt.Sprintf("daily quota reached (used=%d limit=%d)", e.used, e.limit)
 }
 
+// quotaState is the saved state. Months has the current month and, near its end, the next one.
 type quotaState struct {
-	Date string `json:"date"`
-	Used int    `json:"used"`
+	Date   string         `json:"date"`
+	Used   int            `json:"used"`
+	Months map[string]int `json:"months"`
 }
 
-// dailyQuota counts the units used today (JST) and keeps them in a file, so that a restart does
-// not reset them.
-type dailyQuota struct {
-	mu     sync.Mutex
-	path   string
-	limit  int
-	now    func() time.Time
-	state  quotaState
-	broken bool
+// quota counts the units used today (JST) and this month (UTC, as OpenAI's monthly budget does),
+// and keeps them in a file, so that a restart does not reset them.
+type quota struct {
+	mu         sync.Mutex
+	path       string
+	dailyLimit int
+	monthLimit int
+	now        func() time.Time
+	state      quotaState
+	broken     bool
 }
+
+const monthFormat = "2006-01"
+
+// monthEndMargin is how long before the end of a month a call also counts for the next month,
+// because it is not certain which of the two its cost belongs to. It is far longer than the
+// longest call (interpretDeadline).
+const monthEndMargin = 10 * time.Minute
 
 func quotaDate(t time.Time) string { return t.In(jst).Format(time.DateOnly) }
 
-// newDailyQuota reads the saved state. Only a file that does not exist starts from 0; one that
-// cannot be read or is malformed stops every OpenAI call until it is repaired (fail closed).
-func newDailyQuota(path string, limit int, now func() time.Time) *dailyQuota {
-	q := &dailyQuota{path: path, limit: limit, now: now, state: quotaState{Date: quotaDate(now())}}
+// quotaMonths returns the months a call started at t counts for.
+func quotaMonths(t time.Time) []string {
+	months := []string{t.UTC().Format(monthFormat)}
+	if next := t.Add(monthEndMargin).UTC().Format(monthFormat); next != months[0] {
+		months = append(months, next)
+	}
+	return months
+}
+
+func (s quotaState) valid() bool {
+	if _, err := time.Parse(time.DateOnly, s.Date); err != nil || s.Used < 0 || len(s.Months) == 0 {
+		return false
+	}
+	for m, used := range s.Months {
+		if _, err := time.Parse(monthFormat, m); err != nil || used < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// newQuota reads the saved state. Only a file that does not exist starts from 0; one that cannot
+// be read or is malformed stops every OpenAI call until it is repaired (fail closed).
+func newQuota(path string, dailyLimit, monthLimit int, now func() time.Time) *quota {
+	q := &quota{path: path, dailyLimit: dailyLimit, monthLimit: monthLimit, now: now}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return q
 	}
-	var s quotaState
 	if err == nil {
-		err = json.Unmarshal(b, &s)
+		err = json.Unmarshal(b, &q.state)
 	}
-	if err == nil {
-		_, err = time.Parse(time.DateOnly, s.Date)
-	}
-	if err != nil || s.Used < 0 {
+	if err != nil || !q.state.valid() {
 		log.Printf("limit: limit_type=quota_state_error: the quota file cannot be used; OpenAI calls are stopped until it is repaired or removed and the server is restarted")
 		q.broken = true
-		return q
 	}
-	q.state = s
 	return q
 }
 
-// consume takes units from today's quota and saves the result before the caller calls OpenAI.
-// The units are not returned when the call fails later, because it may have reached OpenAI.
-func (q *dailyQuota) consume(units int) error {
+// reservation is the most units one OpenAI call can use, taken from the quota before the call.
+// Without a call to settle they stay used: the call may have reached OpenAI.
+type reservation struct {
+	q      *quota
+	units  int
+	date   string
+	months []string
+}
+
+// reserve takes units from the quota of today and of this month, both or neither, and saves the
+// result before the caller calls OpenAI.
+func (q *quota) reserve(units int) (*reservation, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.broken {
-		return &quotaError{state: true}
+		return nil, &quotaError{state: true}
 	}
-	next := q.state
-	if today := quotaDate(q.now()); next.Date != today {
-		next = quotaState{Date: today}
+	now := q.now()
+	r := &reservation{q: q, units: units, date: quotaDate(now), months: quotaMonths(now)}
+	next := quotaState{Date: r.date, Months: map[string]int{}}
+	if q.state.Date == r.date {
+		next.Used = q.state.Used
 	}
-	if next.Used+units > q.limit {
-		return &quotaError{used: next.Used, limit: q.limit}
+	for _, m := range r.months {
+		used := q.state.Months[m]
+		if used+units > q.monthLimit {
+			return nil, &quotaError{monthly: true, used: used, limit: q.monthLimit}
+		}
+		next.Months[m] = used + units
+	}
+	if next.Used+units > q.dailyLimit {
+		return nil, &quotaError{used: next.Used, limit: q.dailyLimit}
 	}
 	next.Used += units
 	if err := q.save(next); err != nil {
 		// OpenAI is not called, so the units in memory stay as they were.
-		return &quotaError{state: true}
+		return nil, &quotaError{state: true}
 	}
 	q.state = next
-	log.Printf("quota: units=%d used=%d remaining=%d", units, next.Used, q.limit-next.Used)
-	return nil
+	log.Printf("quota: units=%d used=%d remaining=%d month_used=%d month_remaining=%d",
+		units, next.Used, q.dailyLimit-next.Used, next.Months[r.months[0]], q.monthLimit-next.Months[r.months[0]])
+	return r, nil
+}
+
+// settle replaces the reserved units with the cost reported by OpenAI. With err (no usable usage)
+// the reservation stays as it is. A day or month that has already ended is left alone.
+func (r *reservation) settle(nano int64, err error) {
+	if r == nil || err != nil {
+		return
+	}
+	q := r.q
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	diff := unitsFor(nano) - r.units
+	r.units += diff // a second call changes nothing
+	if diff == 0 {
+		return
+	}
+	if diff > 0 {
+		log.Printf("WARN: quota: a call used %d units more than it reserved", diff)
+	}
+	next := quotaState{Date: q.state.Date, Used: q.state.Used, Months: maps.Clone(q.state.Months)}
+	if next.Date == r.date {
+		next.Used += diff
+	}
+	for _, m := range r.months {
+		if _, ok := next.Months[m]; ok {
+			next.Months[m] += diff
+		}
+	}
+	if err := q.save(next); err != nil {
+		// The units stay reserved, in memory as in the file.
+		log.Printf("WARN: quota: the unused units could not be returned")
+		return
+	}
+	q.state = next
+	log.Printf("quota: settled units=%d used=%d", r.units, next.Used)
 }
 
 // save replaces the file with a rename, so that a crash never leaves a half-written one.
-func (q *dailyQuota) save(s quotaState) error {
+func (q *quota) save(s quotaState) error {
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
@@ -273,6 +305,13 @@ func (q *dailyQuota) save(s quotaState) error {
 func secondsToNextDay(now time.Time) int {
 	t := now.In(jst)
 	next := time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, jst)
+	return int((next.Sub(t) + time.Second - 1) / time.Second)
+}
+
+// secondsToNextMonth returns the seconds until the next month in UTC.
+func secondsToNextMonth(now time.Time) int {
+	t := now.UTC()
+	next := time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 	return int((next.Sub(t) + time.Second - 1) / time.Second)
 }
 
@@ -363,7 +402,7 @@ type limiter struct {
 	now      func() time.Time
 	global   *rate.Limiter
 	slots    chan struct{}
-	quota    *dailyQuota
+	quota    *quota
 	ips      *ipLimiter // nil unless TRUST_PROXY_IP_HEADER is true
 }
 
@@ -373,7 +412,7 @@ func newLimiter(s limitSettings, now func() time.Time) *limiter {
 		now:      now,
 		global:   perMinuteLimiter(s.ratePerMinute, s.rateBurst),
 		slots:    make(chan struct{}, s.concurrency),
-		quota:    newDailyQuota(s.quotaFile, s.dailyUnits, now),
+		quota:    newQuota(s.quotaFile, s.dailyUnits, s.monthlyUnits, now),
 	}
 	if s.trustProxyIP {
 		l.ips = newIPLimiter(s, now)
@@ -460,7 +499,7 @@ func startOpenAIWork(w http.ResponseWriter, ctx context.Context, endpoint string
 	}
 }
 
-// writeQuotaError writes the response for a call stopped by the daily quota.
+// writeQuotaError writes the response for a call stopped by the quota.
 func writeQuotaError(w http.ResponseWriter, ctx context.Context, endpoint string, e *quotaError) {
 	if e.state {
 		logLimit(endpoint, "quota_state_error", http.StatusServiceUnavailable)
@@ -471,7 +510,11 @@ func writeQuotaError(w http.ResponseWriter, ctx context.Context, endpoint string
 	if l := limiterFrom(ctx); l != nil {
 		now = l.now()
 	}
-	log.Printf("limit: endpoint=%s limit_type=daily status=%d used=%d remaining=%d",
-		endpoint, http.StatusTooManyRequests, e.used, e.limit-e.used)
-	writeRetryable(w, http.StatusTooManyRequests, codeDailyLimitReached, "daily limit reached", secondsToNextDay(now))
+	limitType, code, msg, retryAfter := "daily", codeDailyLimitReached, "daily limit reached", secondsToNextDay(now)
+	if e.monthly {
+		limitType, code, msg, retryAfter = "monthly", codeMonthlyLimitReached, "monthly limit reached", secondsToNextMonth(now)
+	}
+	log.Printf("limit: endpoint=%s limit_type=%s status=%d used=%d remaining=%d",
+		endpoint, limitType, http.StatusTooManyRequests, e.used, e.limit-e.used)
+	writeRetryable(w, http.StatusTooManyRequests, code, msg, retryAfter)
 }

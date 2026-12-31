@@ -63,9 +63,6 @@ type visionRequest struct {
 // error bodies never reach the logs. An "incomplete" response cut off by max_output_tokens
 // returns errPhotoTooMuchText, so that it can be told apart from other failures.
 func callOpenAIVision(ctx context.Context, apiKey string, vr visionRequest) (string, error) {
-	if err := beginOpenAICall(ctx, photoCall); err != nil {
-		return "", err
-	}
 	type inputContent struct {
 		Type     string `json:"type"`
 		Text     string `json:"text,omitempty"`
@@ -105,16 +102,18 @@ func callOpenAIVision(ctx context.Context, apiKey string, vr visionRequest) (str
 		IncompleteDetails *struct {
 			Reason json.RawMessage `json:"reason"`
 		} `json:"incomplete_details"`
-		Output []outputItem `json:"output"`
+		Output []outputItem    `json:"output"`
+		Usage  json.RawMessage `json:"usage"`
 	}
 
+	imageURL := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(vr.jpeg)
 	var body reqBody
 	body.Model = vr.model
 	body.Input = []inputMessage{{
 		Role: "user",
 		Content: []inputContent{
 			{Type: "input_text", Text: vr.prompt},
-			{Type: "input_image", ImageURL: "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(vr.jpeg), Detail: "high"},
+			{Type: "input_image", ImageURL: imageURL, Detail: "high"},
 		},
 	}}
 	body.Text.Format = textFormat{Type: "json_schema", Name: vr.schemaName, Strict: true, Schema: vr.schema}
@@ -126,6 +125,10 @@ func callOpenAIVision(ctx context.Context, apiKey string, vr visionRequest) (str
 		return "", err
 	}
 
+	call, err := beginOpenAICall(ctx, responsesMaxUnits(len(payload)-len(imageURL), photoImageTokens, vr.maxOutputTokens))
+	if err != nil {
+		return "", err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIResponsesURL, bytes.NewReader(payload))
 	if err != nil {
 		return "", err
@@ -148,6 +151,7 @@ func callOpenAIVision(ctx context.Context, apiKey string, vr visionRequest) (str
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return "", fmt.Errorf("decode OpenAI response: %s", jsonErrSummary(err))
 	}
+	call.settle(responsesCost(result.Usage))
 
 	// Only "completed" proves that the generation finished (fail closed, as in callOpenAI).
 	if result.Status != "completed" {

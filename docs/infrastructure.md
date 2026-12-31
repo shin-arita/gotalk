@@ -121,9 +121,9 @@ VPS の上で `git pull` や `docker compose build` をしないでください�
 | `TTS_PROVIDER` | Compose が `backend` に渡す | 読み上げの提供元（今は `openai` だけ） | `openai` |
 | `OPENAI_TTS_MODEL` | Compose が `backend` に渡す | 読み上げの model（Realtime API で使えるもの） | `gpt-realtime-2.1-mini` |
 | `OPENAI_TTS_VOICE` | Compose が `backend` に渡す | 読み上げの voice | `marin` |
-| `DAILY_QUOTA_UNITS`、`RATE_LIMIT_PER_MINUTE`、`RATE_LIMIT_BURST`、`MAX_CONCURRENT_REQUESTS`、`QUOTA_*` | Compose が `backend` に渡す | 回数の制限（[rate-limit-design.md](rate-limit-design.md) の「10. 実装で決めた値」） | 同左の既定値 |
-| `TRUST_PROXY_IP_HEADER`、`TRUSTED_PROXY_CIDRS`、`IP_RATE_LIMIT_*` | Compose が `backend` に渡す | IP ごとの制限。nginx で `X-Real-IP` を付けてから有効にする | 無効 |
-| `QUOTA_FILE` | Compose が `backend` に `/data/quota.json`（volume `gotalk-quota`）、`backend-dev` に `/tmp/quota.json` を渡す | 1日の枠の使用量を保存するファイル。書けないと、OpenAI を使う API は 503 になる | `/data/quota.json` |
+| `DAILY_QUOTA_UNITS`、`RATE_LIMIT_PER_MINUTE`、`RATE_LIMIT_BURST`、`MAX_CONCURRENT_REQUESTS`、`MONTHLY_QUOTA_UNITS` | Compose が `backend` に渡す | 回数の制限（[rate-limit-design.md](rate-limit-design.md) の「10. 実装で決めた値」） | 同左の既定値 |
+| `TRUST_PROXY_IP_HEADER`、`TRUSTED_PROXY_CIDRS`、`IP_RATE_LIMIT_*` | Compose が `backend` に渡す | IP ごとの制限。サーバーでは `deploy/compose.release.yml` が有効にし、`.env` では外せない | 無効 |
+| `QUOTA_FILE` | Compose が `backend` に `/data/quota.json`（volume `gotalk-quota`）、`backend-dev` に `/tmp/quota.json` を渡す | 1日と1か月の枠の使用量を保存するファイル。書けないと、OpenAI を使う API は 503 になる | `/data/quota.json` |
 | `DEBUG_TRANSLATION` | Compose では渡さない（`backend`、`backend-dev` とも） | 翻訳 debug log の出力制御。`true` のときだけ出力する。debug log は発話の内容を含むため、本番では有効にしない | debug log を出力しない |
 | `VITE_BACKEND_URL` | Compose が `frontend-dev` に `http://backend:8080` を渡す | Vite proxy の Backend 接続先 | `http://localhost:8080`（`frontend/vite.config.ts`） |
 | `OPENAI_VISION_MODEL` | Compose では渡さない。ホスト上で Backend を直接実行するときのシェルの環境変数だけ | `/api/photo`（写真の翻訳）で写真の文字を読み取って訳す model | `gpt-6-luna` |

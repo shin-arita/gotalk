@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -78,12 +79,12 @@ var translateReplies = []string{openAITextResponse(`{"sourceLanguage":"en","targ
 
 func TestLoadLimitSettings(t *testing.T) {
 	s := testSettings(t)
-	if s.ratePerMinute != 20 || s.rateBurst != 10 || s.concurrency != 4 || s.dailyUnits != 400 || s.trustProxyIP ||
+	if s.ratePerMinute != 20 || s.rateBurst != 20 || s.concurrency != 4 || s.dailyUnits != 400 || s.monthlyUnits != 3000 || s.trustProxyIP ||
 		s.ipPerMinute != 10 || s.ipPerHour != 60 || s.ipMaxKeys != 10000 {
 		t.Fatalf("defaults changed: %+v", s)
 	}
 	for _, tc := range [][2]string{
-		{"DAILY_QUOTA_UNITS", "0"}, {"DAILY_QUOTA_UNITS", "-1"}, {"RATE_LIMIT_BURST", "ten"}, {"MAX_CONCURRENT_REQUESTS", "1.5"},
+		{"DAILY_QUOTA_UNITS", "0"}, {"DAILY_QUOTA_UNITS", "-1"}, {"MONTHLY_QUOTA_UNITS", "0"}, {"RATE_LIMIT_BURST", "ten"}, {"MAX_CONCURRENT_REQUESTS", "1.5"},
 		{"TRUST_PROXY_IP_HEADER", "yes"}, {"TRUST_PROXY_IP_HEADER", "true"}, {"TRUSTED_PROXY_CIDRS", "10.0.0.1"},
 	} {
 		t.Run(tc[0]+"="+tc[1], func(t *testing.T) {
@@ -102,8 +103,8 @@ func TestComposeListsLimitSettings(t *testing.T) {
 		t.Skip("docker-compose.yml is not available")
 	}
 	for name, def := range map[string]string{
-		"RATE_LIMIT_PER_MINUTE": "20", "RATE_LIMIT_BURST": "10", "MAX_CONCURRENT_REQUESTS": "4", "DAILY_QUOTA_UNITS": "400",
-		"QUOTA_UNITS_RESPONSES": "1", "QUOTA_UNITS_PHOTO": "3", "QUOTA_UNITS_TRANSCRIPTION": "6", "QUOTA_TTS_CHARS_PER_UNIT": "10",
+		"RATE_LIMIT_PER_MINUTE": "20", "RATE_LIMIT_BURST": "20", "MAX_CONCURRENT_REQUESTS": "4", "DAILY_QUOTA_UNITS": "400",
+		"MONTHLY_QUOTA_UNITS":      "3000",
 		"IP_RATE_LIMIT_PER_MINUTE": "10", "IP_RATE_LIMIT_PER_HOUR": "60", "IP_RATE_LIMIT_MAX_KEYS": "10000",
 		"TRUST_PROXY_IP_HEADER": "false", "TRUSTED_PROXY_CIDRS": "",
 	} {
@@ -113,54 +114,39 @@ func TestComposeListsLimitSettings(t *testing.T) {
 	}
 }
 
-func TestQuotaUnits(t *testing.T) {
-	s := testSettings(t)
-	for _, tc := range []struct {
-		call openAICall
-		want int
-	}{
-		{responsesCall, 1}, {photoCall, 3}, {transcriptionCall, 6},
-		{ttsCall("あ"), 2}, {ttsCall(strings.Repeat("あ", 10)), 2}, {ttsCall(strings.Repeat("あ", 11)), 3}, {ttsCall(strings.Repeat("あ", 500)), 51},
-	} {
-		if got := s.units(tc.call); got != tc.want {
-			t.Errorf("units(%+v)=%d want %d", tc.call, got, tc.want)
-		}
-	}
-}
+// ─── quota ─────────────────────────────────────────────────────────────
 
-// ─── daily quota ─────────────────────────────────────────────────────────────
-
-func TestDailyQuota_PersistsAndResets(t *testing.T) {
+func TestQuota_PersistsAndResets(t *testing.T) {
 	clock := newTestClock()
 	path := filepath.Join(t.TempDir(), "quota.json")
-	q := newDailyQuota(path, 10, clock.now)
-	if err := q.consume(4); err != nil {
+	q := newQuota(path, 10, 1000, clock.now)
+	if _, err := q.reserve(4); err != nil {
 		t.Fatal(err)
 	}
-	if got := savedQuota(t, path); got != (quotaState{"2027-01-10", 4}) {
+	if got := savedQuota(t, path); !reflect.DeepEqual(got, quotaState{"2027-01-10", 4, map[string]int{"2027-01": 4}}) {
 		t.Fatalf("saved %+v", got)
 	}
 
 	// A restart goes on from the saved state.
-	q = newDailyQuota(path, 10, clock.now)
-	if err := q.consume(6); err != nil {
+	q = newQuota(path, 10, 1000, clock.now)
+	if _, err := q.reserve(6); err != nil {
 		t.Fatal(err)
 	}
 	var qe *quotaError
-	if err := q.consume(1); !errors.As(err, &qe) || qe.state || qe.used != 10 {
+	if _, err := q.reserve(1); !errors.As(err, &qe) || qe.state || qe.used != 10 {
 		t.Fatalf("err=%v", err)
 	}
 
 	// The day changes at midnight in JST (15:00 UTC), 12 hours after the start.
 	clock.add(12*time.Hour - time.Second)
-	if err := q.consume(1); err == nil {
+	if _, err := q.reserve(1); err == nil {
 		t.Fatal("still the same day")
 	}
 	clock.add(time.Second)
-	if err := q.consume(1); err != nil {
+	if _, err := q.reserve(1); err != nil {
 		t.Fatal(err)
 	}
-	if got := savedQuota(t, path); got != (quotaState{"2027-01-11", 1}) {
+	if got := savedQuota(t, path); !reflect.DeepEqual(got, quotaState{"2027-01-11", 1, map[string]int{"2027-01": 11}}) {
 		t.Fatalf("saved %+v", got)
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
@@ -168,17 +154,21 @@ func TestDailyQuota_PersistsAndResets(t *testing.T) {
 	}
 }
 
-func TestDailyQuota_FailClosed(t *testing.T) {
+func TestQuota_FailClosed(t *testing.T) {
 	clock := newTestClock()
-	assertState := func(t *testing.T, q *dailyQuota) {
+	assertState := func(t *testing.T, q *quota) {
 		t.Helper()
 		var qe *quotaError
-		if err := q.consume(1); !errors.As(err, &qe) || !qe.state {
+		if _, err := q.reserve(1); !errors.As(err, &qe) || !qe.state {
 			t.Fatalf("err=%v want a state error", err)
 		}
 	}
 	for name, content := range map[string]string{
-		"empty": "", "not JSON": "x", "bad date": `{"date":"today","used":1}`, "no date": `{"used":1}`, "negative": `{"date":"2027-01-10","used":-1}`,
+		"empty": "", "not JSON": "x", "bad date": `{"date":"today","used":1}`, "no date": `{"used":1}`,
+		"negative":       `{"date":"2027-01-10","used":-1,"months":{"2027-01":1}}`,
+		"no months":      `{"date":"2027-01-10","used":1}`,
+		"bad month":      `{"date":"2027-01-10","used":1,"months":{"January":1}}`,
+		"negative month": `{"date":"2027-01-10","used":1,"months":{"2027-01":-1}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLog(t)
@@ -186,37 +176,37 @@ func TestDailyQuota_FailClosed(t *testing.T) {
 			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			assertState(t, newDailyQuota(path, 10, clock.now))
+			assertState(t, newQuota(path, 10, 1000, clock.now))
 			assertLogIncludes(t, logs.String(), "quota_state_error")
 			if b, _ := os.ReadFile(path); string(b) != content {
 				t.Error("the broken file must be left as it is")
 			}
 		})
 	}
-	t.Run("unreadable (a directory)", func(t *testing.T) { assertState(t, newDailyQuota(t.TempDir(), 10, clock.now)) })
+	t.Run("unreadable (a directory)", func(t *testing.T) { assertState(t, newQuota(t.TempDir(), 10, 1000, clock.now)) })
 	t.Run("cannot be saved", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "data")
-		q := newDailyQuota(filepath.Join(dir, "quota.json"), 10, clock.now)
+		q := newQuota(filepath.Join(dir, "quota.json"), 10, 1000, clock.now)
 		assertState(t, q)
 		// OpenAI was not called, so the units are still available once saving works again.
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := q.consume(10); err != nil {
+		if _, err := q.reserve(10); err != nil {
 			t.Fatal(err)
 		}
 	})
 }
 
-func TestDailyQuota_Concurrent(t *testing.T) {
+func TestQuota_Concurrent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "quota.json")
-	q := newDailyQuota(path, 50, newTestClock().now)
+	q := newQuota(path, 50, 1000, newTestClock().now)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	allowed := 0
 	for range 100 {
 		wg.Go(func() {
-			if q.consume(1) == nil {
+			if _, err := q.reserve(1); err == nil {
 				mu.Lock()
 				allowed++
 				mu.Unlock()
@@ -229,7 +219,7 @@ func TestDailyQuota_Concurrent(t *testing.T) {
 	}
 }
 
-func TestDailyQuota_Handlers(t *testing.T) {
+func TestQuota_Handlers(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 
 	t.Run("each call is counted, and the limit is 429 until midnight", func(t *testing.T) {
@@ -282,8 +272,7 @@ func TestDailyQuota_Handlers(t *testing.T) {
 			{"photo", buildPhoto(t, testImage(t, "jpeg"), "["+enLang+","+jaLang+"]")},
 		} {
 			s := testSettings(t)
-			s.dailyUnits = 1
-			s.responsesUnits = 2
+			s.dailyUnits = 0
 			mux := newMux(newLimiter(s, newTestClock().now))
 			failOnOpenAICall(t)
 			rec := serve(mux, tc.req)
@@ -321,6 +310,99 @@ func TestDailyQuota_Handlers(t *testing.T) {
 	})
 }
 
+// The quota of the month follows UTC, and a call in its last 10 minutes counts for both months.
+func TestQuota_Month(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "quota.json")
+	clock := &testClock{t: time.Date(2027, 1, 31, 23, 49, 59, 0, time.UTC)}
+	q := newQuota(path, 100, 20, clock.now)
+	months := func() map[string]int { return savedQuota(t, path).Months }
+	want := func(step string, m map[string]int) {
+		t.Helper()
+		if got := months(); !reflect.DeepEqual(got, m) {
+			t.Fatalf("%s: months=%v want %v", step, got, m)
+		}
+	}
+	mustReserve := func(units int) *reservation {
+		t.Helper()
+		r, err := q.reserve(units)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	mustReserve(10)
+	want("before the last 10 minutes", map[string]int{"2027-01": 10})
+	clock.add(time.Second)
+	mustReserve(5) // its result never becomes known
+	r := mustReserve(4)
+	want("in the last 10 minutes", map[string]int{"2027-01": 19, "2027-02": 9})
+
+	// Either month can stop a call, and then nothing is taken from the other.
+	var qe *quotaError
+	if _, err := q.reserve(2); !errors.As(err, &qe) || !qe.monthly || qe.used != 19 {
+		t.Fatalf("err=%v", err)
+	}
+	want("after a refusal", map[string]int{"2027-01": 19, "2027-02": 9})
+
+	r.settle(1*nanoPerUnit, nil)
+	want("settled in both months", map[string]int{"2027-01": 16, "2027-02": 6})
+
+	last := mustReserve(4)
+	clock.add(10 * time.Minute)
+	mustReserve(1)
+	want("next month", map[string]int{"2027-02": 11})
+	last.settle(1*nanoPerUnit, nil)
+	want("settled after the month ended", map[string]int{"2027-02": 8})
+	if _, err := q.reserve(13); !errors.As(err, &qe) || !qe.monthly {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestQuota_Settle(t *testing.T) {
+	clock := newTestClock()
+	path := filepath.Join(t.TempDir(), "quota.json")
+	q := newQuota(path, 100, 100, clock.now)
+	check := func(step string, want int) {
+		t.Helper()
+		s := savedQuota(t, path)
+		if s.Used != want || s.Months["2027-01"] != want {
+			t.Fatalf("%s: saved %+v want %d", step, s, want)
+		}
+	}
+	r, _ := q.reserve(10)
+	r.settle(2*nanoPerUnit+1, nil)
+	check("rounded up", 3)
+	r.settle(2*nanoPerUnit+1, nil)
+	check("settled twice", 3)
+	r, _ = q.reserve(10)
+	r.settle(0, errNoUsage)
+	check("no usage keeps the reservation", 13)
+	r, _ = q.reserve(1)
+	r.settle(3*nanoPerUnit, nil)
+	check("more than reserved is counted", 16)
+
+	// A reservation left by a crash stays used after the restart.
+	if _, err := q.reserve(4); err != nil {
+		t.Fatal(err)
+	}
+	q = newQuota(path, 100, 100, clock.now)
+	if _, err := q.reserve(1); err != nil {
+		t.Fatal(err)
+	}
+	check("after a restart", 21)
+
+	// A new day: units of yesterday's call go back to the month only.
+	r, _ = q.reserve(10)
+	clock.add(24 * time.Hour)
+	if _, err := q.reserve(1); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(1*nanoPerUnit, nil)
+	if s := savedQuota(t, path); s.Used != 1 || s.Months["2027-01"] != 23 {
+		t.Fatalf("saved %+v", s)
+	}
+}
+
 // ─── short-term rate and concurrency ─────────────────────────────────────────
 
 func TestGlobalRate(t *testing.T) {
@@ -332,7 +414,7 @@ func TestGlobalRate(t *testing.T) {
 		return serve(mux, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`x`)))
 	}
 	paths := []string{"/api/translate", "/api/tts", "/api/interpret", "/api/photo"}
-	for i := range 10 {
+	for i := range 20 {
 		if rec := bad(paths[i%4]); rec.Code != http.StatusBadRequest {
 			t.Fatalf("request %d: status=%d", i, rec.Code)
 		}

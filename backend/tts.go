@@ -32,7 +32,8 @@ const (
 	ttsSampleRate     = 24000
 	ttsBytesPerSample = 2
 
-	// maxTTSOutputTokens is the most output tokens of one response (4096 is the API maximum).
+	// maxTTSOutputTokens is the most output tokens of one response (4096 is the API maximum);
+	// ttsMaxOutputTokens allows fewer for a short text.
 	// Audio output is 1 token per 50 ms, so this is about 204 seconds.
 	maxTTSOutputTokens = 4096
 	// maxTTSAudioBytes is the most PCM bytes accepted for one response. It is a little over
@@ -162,6 +163,7 @@ type realtimeServerEvent struct {
 			Reason json.RawMessage    `json:"reason"`
 			Error  *realtimeErrorBody `json:"error"`
 		} `json:"status_details"`
+		Usage json.RawMessage `json:"usage"`
 	} `json:"response"` // response.done
 }
 
@@ -195,6 +197,7 @@ func realtimeConnError(ctx context.Context, op string, err error) error {
 }
 
 func (s *openAIRealtimeTTS) synthesize(ctx context.Context, text string) (speechAudio, error) {
+	maxOutput := ttsMaxOutputTokens(text)
 	payload, err := json.Marshal(realtimeResponseCreate{
 		Type: "response.create",
 		Response: realtimeResponse{
@@ -209,7 +212,7 @@ func (s *openAIRealtimeTTS) synthesize(ctx context.Context, text string) (speech
 				Format: realtimeAudioFormat{Type: "audio/pcm", Rate: ttsSampleRate},
 				Voice:  s.voice,
 			}},
-			MaxOutputTokens: maxTTSOutputTokens,
+			MaxOutputTokens: maxOutput,
 			Reasoning:       realtimeReasoning{Effort: "minimal"},
 		},
 	})
@@ -217,7 +220,8 @@ func (s *openAIRealtimeTTS) synthesize(ctx context.Context, text string) (speech
 		return speechAudio{}, err
 	}
 
-	if err := beginOpenAICall(ctx, ttsCall(text)); err != nil {
+	call, err := beginOpenAICall(ctx, ttsMaxUnits(len(payload), maxOutput))
+	if err != nil {
 		return speechAudio{}, err
 	}
 	conn, resp, err := websocket.Dial(ctx, openAIRealtimeURL+"?model="+url.QueryEscape(s.model), &websocket.DialOptions{
@@ -269,6 +273,9 @@ func (s *openAIRealtimeTTS) synthesize(ctx context.Context, text string) (speech
 		case "response.output_audio_transcript.done":
 			spoken.WriteString(ev.Transcript)
 		case "response.done":
+			if ev.Response != nil {
+				call.settle(ttsCost(ev.Response.Usage))
+			}
 			// Only "completed" proves that the whole text was read (fail closed, as in callOpenAI).
 			if ev.Response == nil || ev.Response.Status != "completed" {
 				status, reason := "missing", "none"

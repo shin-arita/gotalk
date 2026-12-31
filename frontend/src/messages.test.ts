@@ -161,6 +161,7 @@ describe('getLocalizedMessage', () => {
       ['input_too_large',        '入力が長すぎます\n短くしてもう一度お試しください'],
       ['upstream_busy',          '混み合っています\nしばらくしてからお試しください'],
       ['daily_limit_reached',    '本日の利用上限に達しました\n明日またお試しください'],
+      ['monthly_limit_reached',  '今月の利用上限に達しました\n来月またお試しください'],
       ['timeout',                '処理に時間がかかっています\nもう一度お試しください'],
       ['tts_too_long',           'この翻訳は長すぎます\n読み上げは500文字までです'],
       ['recording_too_long',     '録音が長すぎます\n短く区切って話してください'],
@@ -188,7 +189,7 @@ describe('getLocalizedMessage', () => {
 
   it('has messages in all 7 languages for all 17 keys', () => {
     const keys: MessageKey[] = [
-      'input_too_large', 'service_unavailable', 'upstream_busy', 'daily_limit_reached', 'timeout', 'tts_too_long',
+      'input_too_large', 'service_unavailable', 'upstream_busy', 'daily_limit_reached', 'monthly_limit_reached', 'timeout', 'tts_too_long',
       'recording_too_long', 'microphone_denied', 'generic_error', 'language_unclear', 'request_timeout',
       'recording_start_failed', 'recording_failed', 'microphone_no_audio',
       'no_text_found', 'photo_too_much_text', 'photo_load_failed', 'photo_too_large',
