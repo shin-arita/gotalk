@@ -26,12 +26,13 @@ digest() { sha256sum "$FAKE/bundle.tar" | cut -d' ' -f1; }
 release() { bundle "$1" "$2" "$3"; server deploy "${5:-production}" "$FAKE/bundle.tar" "$(digest)" "$1" "${4:-false}"; }
 ok() { [ "$code" -eq 0 ] || fail "失敗した（$code）: $out"; }
 ng() { [ "$code" -ne 0 ] || fail "成功してしまった: $out"; }
-verified() { cat "$HOME/gotalk-production/state/verified" 2>/dev/null; }
+record_of() { sed -n "s/^$1 //p" "$HOME/gotalk-production/state/inventory"; }
+verified() { record_of verified; }
 
 test_deploy_success() {
   release $A 11 1 && ok && has GOTALK_RESULT=deployed && [ "$(verified)" = "$A-11" ] &&
     called "ports 5173 8080 prefix gotalk-production" && called "update --restart unless-stopped" &&
-    not_called docker-compose.staging.yml && [ ! -e "$HOME/gotalk-production/state/pending" ]
+    not_called docker-compose.staging.yml && [ -z "$(record_of pending)" ]
 }
 test_second_deploy_is_not_blocked_by_own_changes() { release $A 11 1 && ok && release $B 12 2 && ok && server check production && ok; }
 test_staging_uses_its_own_place_and_ports() {
@@ -60,7 +61,7 @@ test_different_bundle_stops() {
   ng && has 許可されたものと違います && has GOTALK_RESULT=unchanged && not_called docker
 }
 test_different_commit_stops() { bundle $B 11 1; server deploy production "$FAKE/bundle.tar" "$(digest)" $A false; ng && not_called docker; }
-stopped() { ng && has GOTALK_RESULT=stopped && has "GOTALK_PREVIOUS=$1" && [ ! -e "$FAKE/up" ] && [ ! -e "$HOME/gotalk-production/state/pending" ]; }
+stopped() { ng && has GOTALK_RESULT=stopped && has "GOTALK_PREVIOUS=$1" && [ ! -e "$FAKE/up" ] && [ -z "$(record_of pending)" ]; }
 test_bad_page_stops_public_without_previous() { echo 500 >"$FAKE/page"; release $A 11 1; stopped none && [ -z "$(verified)" ]; }
 test_bad_health_reports_previous() {
   release $A 11 1; echo '{"status":"ng"}' >"$FAKE/health"; release $B 12 2; stopped "$A:11" && [ "$(verified)" = "$A-11" ]
@@ -87,6 +88,29 @@ test_killed_script_is_stopped_by_next_deploy() {
   ng && has GOTALK_RESULT=stopped && [ ! -e "$FAKE/up" ]
 }
 test_stop_unverified_keeps_verified_version() { release $A 11 1; server stop-unverified production; ok && hasnt GOTALK_RESULT && [ -e "$FAKE/up" ]; }
+# 記録を書き換えるたび、版のフォルダを作る・消すたびに、その直後で処理を落とす。
+# どこで落ちても、確かめていない版は残らず、人の手なしで次の反映ができる
+test_interrupted_anywhere_can_deploy_again() {
+  local point signal steps=0 home="$HOME" fake="$FAKE"
+  for signal in TERM KILL; do
+    for point in $(seq 1 30); do
+      export HOME="$T/h$signal$point" FAKE="$T/f$signal$point"; cp -R "$home" "$HOME"; cp -R "$fake" "$FAKE"
+      release $A 11 1; ok || return 1
+      release $B 12 2; ok || return 1
+      bundle $C 13 3; : >"$FAKE/steps"
+      BREAK_AT=$point BREAK_SIGNAL=$signal server deploy production "$FAKE/bundle.tar" "$(digest)" $C false
+      [ "$(wc -l <"$FAKE/steps")" -ge "$point" ] || break
+      steps=$((steps + 1))
+      if ! grep -q "compose .*$C-13.* up " "$FAKE/calls" && [ ! -e "$FAKE/up" ]; then
+        fail "$signal $point: 起動の前なのに、公開中の版が止まった"; return 1
+      fi
+      server stop-unverified production; ok || return 1
+      if [ -e "$FAKE/up" ] && ! grep -q "$(verified)" "$FAKE/up"; then fail "$signal $point: 確かめていない版が残った"; return 1; fi
+      release $B 12 2 true; ok || { fail "$signal $point: 次の反映ができない"; return 1; }
+    done
+  done
+  [ "$steps" -ge 16 ] || fail "試した場所が少ない: $steps"
+}
 test_older_version_needs_rollback() { release $B 12 2; release $A 11 1; ng && has GOTALK_RESULT=unchanged && release $A 11 1 true && ok; }
 
 good_run() {

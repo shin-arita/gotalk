@@ -6,6 +6,10 @@ case "$*" in
   "image inspect"*) echo "id-of-${!#}" ;;
   "image ls"*) cat "$FAKE/images" 2>/dev/null || true ;;
   "image rm"*) ;;
+  "inspect "*Config.Image*)
+    [ -f "$FAKE/up" ] || exit 1
+    service="${!###*-}"
+    echo "$(sed -n "s/^$service id-of-//p" "$FAKE/up") true $(cat "$FAKE/restart")" ;;
   "inspect "*)
     [ -f "$FAKE/up" ] || exit 1
     service="${!###*-}"
@@ -14,11 +18,12 @@ case "$*" in
   "compose "*" up "*)
     if [ -f "$FAKE/wrong-image" ]; then FRONTEND_IMAGE=other; fi
     printf 'frontend id-of-%s\nbackend id-of-%s\n' "$FRONTEND_IMAGE" "$BACKEND_IMAGE" >"$FAKE/up"
+    echo no >"$FAKE/restart"
     echo "ports $FRONTEND_PORT $BACKEND_PORT prefix $CONTAINER_PREFIX" >>"$FAKE/calls"
     # 確かめの途中で処理が落ちる場合
     if [ -f "$FAKE/kill" ]; then kill -"$(cat "$FAKE/kill")" "$PPID"; sleep 0.2; fi
     [ ! -f "$FAKE/fail-up" ] ;;
   "compose "*" down "*) [ ! -f "$FAKE/fail-down" ] && rm -f "$FAKE/up" ;;
-  "update "*) ;;
+  "update "*) echo unless-stopped >"$FAKE/restart" ;;
   *) echo "fake docker: $*" >&2; exit 2 ;;
 esac

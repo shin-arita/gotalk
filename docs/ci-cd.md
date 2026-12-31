@@ -162,7 +162,7 @@ ssh <サーバー> bash -s check production < deploy/cd/server-deploy.sh    # �
 ssh <サーバー> bash -s accept production < deploy/cd/server-deploy.sh   # 今の中身を記録する
 ```
 
-この記録は、フォルダに書ける人が記録ごと書き換えた場合は見つけられません。
+反映の途中で処理が切れても記録と中身は食い違わず、次の反映は `accept` なしで始められます。この記録は、フォルダに書ける人が記録ごと書き換えた場合は見つけられません。
 
 ### GitHub の設定
 
