@@ -8,8 +8,7 @@ import {
 } from './test/audioMocks'
 import type { FakeStream } from './test/audioMocks'
 
-// マイクはページ全体で1つ持つので、通訳の画面から言語の選択の画面に戻り、もう一度選んで録音しても、
-// getUserMedia を呼ばない（docs/speech-flow.md の「マイクの持ち方」）
+// 通訳の画面から言語の選択の画面に戻るとマイクを閉じ、もう一度選んで録音すると開き直す（docs/speech-flow.md の「マイクの持ち方」）
 
 let restoreGlobals: () => void
 let gum: ReturnType<typeof setupDeferredGetUserMedia>
@@ -38,8 +37,11 @@ afterEach(() => {
   restoreGlobals()
 })
 
-async function recordOnce() {
+// getUserMedia の index 番目の呼び出しでマイクを開いて録音する。開いた stream を返す
+async function recordOnce(index: number): Promise<FakeStream> {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Japaneseで話す' })) })
+  let stream: FakeStream | undefined
+  await act(async () => { stream = await gum.calls[index].resolve() })
   const recorder = recorders.instances.at(-1)!
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Japaneseの録音を停止' })) })
   await act(async () => {
@@ -47,24 +49,17 @@ async function recordOnce() {
     recorder.onstop?.()
   })
   await act(async () => { await Promise.resolve() })
+  return stream!
 }
 
 describe('App kept microphone', () => {
-  it('does not call getUserMedia again after going back to the language selection and selecting again', async () => {
+  it('closes the microphone when going back to the language selection, and opens it again for the next recording', async () => {
     render(<App />)
     fireEvent.click(screen.getByRole('button', { name: 'Japanese' }))
     fireEvent.click(screen.getByRole('button', { name: 'English' }))
 
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Japaneseで話す' })) })
-    let stream: FakeStream | undefined
-    await act(async () => { stream = await gum.calls[0].resolve() })
-    const recorder = recorders.instances[0]
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Japaneseの録音を停止' })) })
-    await act(async () => {
-      recorder.ondataavailable?.({ data: new Blob(['a'.repeat(MIN_INTERPRET_AUDIO_BYTES)]) })
-      recorder.onstop?.()
-    })
-    await act(async () => { await Promise.resolve() })
+    const stream = await recordOnce(0)
+    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
 
     // 言語の選択の画面に戻る（通訳の画面は外れる）
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'トップ画面へ戻る' })) })
@@ -73,11 +68,12 @@ describe('App kept microphone', () => {
     fireEvent.click(screen.getByRole('button', { name: 'English' }))
     fireEvent.click(screen.getByRole('button', { name: 'English' }))
 
-    await recordOnce()
-    expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
-    expect(stream!.tracks[0].stop).not.toHaveBeenCalled()
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
+
+    const next = await recordOnce(1)
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
     expect(recorders.instances).toHaveLength(2)
-    expect(recorders.Ctor).toHaveBeenLastCalledWith(stream, undefined)
+    expect(recorders.Ctor).toHaveBeenLastCalledWith(next, undefined)
     expect(fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]) === '/api/interpret')).toHaveLength(2)
   })
 })

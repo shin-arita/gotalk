@@ -5,6 +5,8 @@ import { API_TIMEOUT_MS, ApiError, MAX_UPLOAD_BYTES, MIN_INTERPRET_AUDIO_BYTES, 
 import { getLocalizedMessage } from '../messages'
 import type { MessageKey } from '../messages'
 import { declarePlayAndRecord } from '../audio/audioSessionType'
+import * as keptMic from '../audio/keptMic'
+import { shouldUseRecognition } from '../audio/recognitionSupport'
 import { recordingToWav } from '../audio/wav'
 import { useKeptAudioSession } from '../hooks/useKeptAudioSession'
 import type { AudioSessionAbortReason, AudioSessionStartFailure } from '../hooks/useKeptAudioSession'
@@ -118,6 +120,8 @@ const CANCEL_BUTTON_LABELS: Record<string, string> = {
 
 // 棒グラフを動かし続ける時間（ms）。音声認識の途中の文字がこの間に変わらなければ止める
 const TEXT_FLOW_HOLD_MS = 800
+// 音声認識を使わないときに、話していると見なす声の大きさ（onLevel の 0 から 1）。実機で確かめていない仮の値
+const VOICE_LEVEL_MIN = 0.15
 
 // 録音中の画面が消えた後に、タップの通り抜け（ghost click）を受け止める透明な盾を出す時間（ms）
 const CLICK_SHIELD_MS = 400
@@ -179,7 +183,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
   const [history, setHistory] = useState<HistoryEntry[]>([])
   const [processingMsgIdx, setProcessingMsgIdx] = useState(0)
   const [processingLangs, setProcessingLangs] = useState<[string, string] | null>(null)
-  // 録音中の画面の棒グラフが動いているか（音声認識の途中の文字が届いている間だけ true）
+  // 録音中の画面の棒グラフが動いているか（音声認識の途中の文字が届いている間だけ true。音声認識を使わないときは、声がしている間）
   const [isTextFlowing, setIsTextFlowing] = useState(false)
   // 録音中の画面が消えた後の、タップの通り抜けの守り（click shield）を出しているか
   const [shieldVisible, setShieldVisible] = useState(false)
@@ -227,7 +231,17 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
   const prevOverlayVisibleRef = useRef(false)
   const shieldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // 録音のセッション（マイクを閉じない）。状態は持たず、録音の成立、最後のデータ、失敗を callback で知らせる
+  // 棒グラフを動かす。TEXT_FLOW_HOLD_MS の間に次が来なければ止める
+  const keepTextFlowing = () => {
+    setIsTextFlowing(true)
+    if (flowTimerRef.current !== null) clearTimeout(flowTimerRef.current)
+    flowTimerRef.current = setTimeout(() => {
+      flowTimerRef.current = null
+      setIsTextFlowing(false)
+    }, TEXT_FLOW_HOLD_MS)
+  }
+
+  // 録音のセッション。状態は持たず、録音の成立、最後のデータ、失敗を callback で知らせる
   const audioSession = useKeptAudioSession({
     onRecordingStarted: () => handleRecordingStarted(),
     onStartFailed: (failure, reason) => handleStartFailed(failure, reason),
@@ -239,16 +253,13 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
       // 停止の後に遅れて届いた最後の文字では動かさない。その文字も送信と表示には使う）
       if (statusRef.current === 'recording' && transcript !== lastFlowTranscriptRef.current) {
         lastFlowTranscriptRef.current = transcript
-        setIsTextFlowing(true)
-        if (flowTimerRef.current !== null) clearTimeout(flowTimerRef.current)
-        flowTimerRef.current = setTimeout(() => {
-          flowTimerRef.current = null
-          setIsTextFlowing(false)
-        }, TEXT_FLOW_HOLD_MS)
+        keepTextFlowing()
       }
     },
-    // 声の大きさは画面に出さない（セッションは今までどおり測り、診断に残す）
-    onLevel: () => {},
+    // 音声認識を使わないとき（iPhone など）は、途中の文字が来ないので、声の大きさで棒グラフを動かす
+    onLevel: (amplitude) => {
+      if (statusRef.current === 'recording' && amplitude >= VOICE_LEVEL_MIN && !shouldUseRecognition()) keepTextFlowing()
+    },
     onTimeLimit: () => stopRecording(),
     onRecordingStopped: (blob) => handleRecordingStopped(blob),
     onRecorderError: () => handleRecorderError(),
@@ -266,6 +277,9 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
     statusRef.current = next
     setStatus(next)
     audioSession.logEvent(`status:${next}`)
+    // 録音と読み上げの間はマイクを閉じない。それ以外は、使わない時間を数え直して、続いたら閉じる
+    if (next === 'starting' || next === 'recording' || next === 'stopping' || next === 'speaking') keptMic.cancelScheduledClose()
+    else keptMic.scheduleClose()
   }
 
   // localeLangId は日付と時刻の表示の言語（省略したときは原文の言語）
@@ -842,6 +856,8 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
       abortTranslationRequest()
       stopSpeaking()
     }
+    // どの理由でも、離れるときはマイクをすぐ閉じる（録音の資源を片付けた後）。次の録音で開き直す
+    keptMic.close()
     // 画面が外れるときは、読み上げ用の AudioContext を閉じ、取っておいた読み上げの音声を捨てる（読み上げの出力用で、マイクではない）。盾のタイマーも消す
     if (reason === 'unmount') {
       if (shieldTimerRef.current !== null) {
@@ -920,10 +936,13 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
       changeEditing(true)
     })
     const el = editRef.current
-    if (!el) return
-    fitEditHeight(el)
-    el.focus()
-    el.setSelectionRange(el.value.length, el.value.length)
+    if (el) {
+      fitEditHeight(el)
+      el.focus()
+      el.setSelectionRange(el.value.length, el.value.length)
+    }
+    // 打っている間はマイクを使わないので、すぐ閉じる（読み上げの間は閉じず、終わってから時間を数える）
+    if (statusRef.current !== 'speaking') keptMic.close()
   }
 
   const handleEditConfirm = () => {

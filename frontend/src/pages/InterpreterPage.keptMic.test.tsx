@@ -2,12 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react'
 import InterpreterPage from './InterpreterPage'
 import { MIN_INTERPRET_AUDIO_BYTES } from '../api'
-import { resetKeptMicForTest } from '../audio/keptMic'
+import { KEPT_MIC_IDLE_MS, peekLive, resetKeptMicForTest } from '../audio/keptMic'
 import { LANGUAGES } from '../languages'
 import { getLocalizedMessage } from '../messages'
 import type { MessageKey } from '../messages'
 import {
-  AUDIO_GLOBALS, endTrack, makeTtsOkResponse, saveGlobals, setupAudioContext, setupDeferredGetUserMedia, setupMediaRecorder, setupSpeechRecognition,
+  AUDIO_GLOBALS, IPHONE_UA, endTrack, makeTtsOkResponse, saveGlobals, setVisibility, setupUserAgent, setupAudioContext, setupDeferredGetUserMedia, setupMediaRecorder, setupSpeechRecognition,
   ttsContextOf,
 } from '../test/audioMocks'
 import type { FakeAudioContext, FakeStream } from '../test/audioMocks'
@@ -371,8 +371,8 @@ describe('InterpreterPage TTS with AudioContext', () => {
     await speak()
     expect(vi.getTimerCount()).toBe(1)
     act(() => { lastSource().onended?.() })
-    // 見張りのタイマーが解除されている
-    expect(vi.getTimerCount()).toBe(0)
+    // 見張りのタイマーが解除されている（残る1つは、マイクを閉じるまでの時間のタイマー）
+    expect(vi.getTimerCount()).toBe(1)
     expect(speakButton()).not.toBeDisabled()
     // 次の読み上げを始めた後に、前の読み上げの見張りの時間を過ぎても、何も変わらない
     await speak()
@@ -470,5 +470,161 @@ describe('InterpreterPage no audio detection', () => {
     await stopRecording()
     expect(interpretCalls()).toHaveLength(1)
     expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
+  })
+})
+
+// 使っていないマイクを閉じること（docs/speech-flow.md の「マイクの持ち方」）
+describe('InterpreterPage closes the microphone', () => {
+  const advance = (ms: number) => act(async () => { vi.advanceTimersByTime(ms) })
+  const trackStop = (i: number) => streams[i].tracks[0].stop
+
+  it('after KEPT_MIC_IDLE_MS without use, and opens it again for the next recording', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderPage()
+    await recordAndTranslate()
+    await advance(KEPT_MIC_IDLE_MS - 1000)
+    expect(trackStop(0)).not.toHaveBeenCalled()
+    await advance(1000)
+    expect(trackStop(0)).toHaveBeenCalledTimes(1)
+    await recordAndTranslate()
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
+    expect(trackStop(1)).not.toHaveBeenCalled()
+    expect(interpretCalls()).toHaveLength(2)
+  })
+
+  it('not while recording, and counts again from the end of the recording', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderPage()
+    await recordAndTranslate()
+    await advance(KEPT_MIC_IDLE_MS - 1000)
+    await startRecording()
+    await advance(KEPT_MIC_IDLE_MS + 1000)
+    expect(trackStop(0)).not.toHaveBeenCalled()
+    await stopRecording()
+    await advance(KEPT_MIC_IDLE_MS - 1000)
+    expect(trackStop(0)).not.toHaveBeenCalled()
+    await advance(1000)
+    expect(trackStop(0)).toHaveBeenCalledTimes(1)
+  })
+
+  it('not while reading aloud, and counts again from the end of the reading', async () => {
+    audioContexts = setupAudioContext({ bufferDuration: 60 }).instances
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderPage()
+    await recordAndTranslate()
+    await speak()
+    await advance(KEPT_MIC_IDLE_MS + 1000)
+    expect(trackStop(0)).not.toHaveBeenCalled()
+    act(() => { lastSource().onended?.() })
+    await advance(KEPT_MIC_IDLE_MS)
+    expect(trackStop(0)).toHaveBeenCalledTimes(1)
+  })
+
+  it('at once when hidden without a recording, and closes the level meter before the track when hidden while recording', async () => {
+    renderPage()
+    await recordAndTranslate()
+    await act(async () => { setVisibility('hidden') })
+    expect(trackStop(0)).toHaveBeenCalledTimes(1)
+    await act(async () => { setVisibility('visible') })
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
+
+    await startRecording()
+    const meter = audioContexts.at(-1)!
+    await act(async () => { setVisibility('hidden') })
+    expect(trackStop(1)).toHaveBeenCalledTimes(1)
+    const order = (fn: unknown) => (fn as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]
+    expect(order(meter.close)).toBeLessThan(order(recorders.instances.at(-1)!.stop))
+    expect(order(recorders.instances.at(-1)!.stop)).toBeLessThan(order(trackStop(1)))
+  })
+})
+
+describe('InterpreterPage closes the microphone for typing', () => {
+  const openEditor = async () => { await act(async () => { fireEvent.click(screen.getByRole('button', { name: '編集' })) }) }
+
+  it('closes at once when typing starts, and opens it again for the next recording', async () => {
+    renderPage()
+    await recordAndTranslate()
+    await openEditor()
+    expect(streams[0].tracks[0].stop).toHaveBeenCalledTimes(1)
+    await act(async () => { fireEvent.keyDown(screen.getByRole('textbox', { name: '原文を編集' }), { key: 'Escape' }) })
+    await startRecording()
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
+  })
+
+  // 話した文を鉛筆のボタンで直して訳し直す流れ。直した後も、読み上げの後も閉じたままで、次に話すときだけ開き直す
+  it('stays closed while the spoken text is corrected, translated again, and read aloud, and opens for the next recording', async () => {
+    setupUserAgent(IPHONE_UA, 5)
+    fetchMock.mockImplementation(async (url: unknown) => {
+      if (String(url) === '/api/tts') return makeTtsOkResponse()
+      if (String(url) !== '/api/translate') return interpretResponse()
+      return { ok: true, status: 200, json: () => Promise.resolve({ translatedText: 'やあ', backTranslation: '(Hi)', sourceLanguage: 'en', targetLanguage: 'ja' }) } as unknown as Response
+    })
+    renderPage()
+    await recordAndTranslate()
+    const expectClosed = () => {
+      expect(streams[0].tracks[0].stop).toHaveBeenCalledTimes(1)
+      expect(peekLive()).toBeNull()
+      expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
+    }
+
+    await openEditor()
+    const textarea = screen.getByRole('textbox', { name: '原文を編集' })
+    expect(textarea).toHaveValue('Hello')
+    expectClosed()
+    fireEvent.change(textarea, { target: { value: 'Hi' } })
+    await act(async () => { fireEvent.keyDown(textarea, { key: 'Enter' }) })
+    await waitFor(() => expect(document.querySelector('.translation-card__text')?.textContent).toBe('やあ'))
+    expectClosed()
+    await speakToEnd()
+    expectClosed()
+
+    // もう一度直すのを始めて、やめる
+    await openEditor()
+    await act(async () => { fireEvent.keyDown(screen.getByRole('textbox', { name: '原文を編集' }), { key: 'Escape' }) })
+    expectClosed()
+
+    await recordAndTranslate()
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
+    expect(streams[1].tracks[0].stop).not.toHaveBeenCalled()
+    expect(interpretCalls()).toHaveLength(2)
+  })
+
+  it('does not close while reading aloud, and closes after the reading when typing started during it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderPage()
+    await recordAndTranslate()
+    await speak()
+    await openEditor()
+    expect(streams[0].tracks[0].stop).not.toHaveBeenCalled()
+    act(() => { lastSource().onended?.() })
+    await act(async () => { vi.advanceTimersByTime(KEPT_MIC_IDLE_MS) })
+    expect(streams[0].tracks[0].stop).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('InterpreterPage on iPhone', () => {
+  const isFlowing = () => document.querySelector('.recording-overlay__bars--flowing') !== null
+
+  it('does not use the recognition, moves the bars with the voice, and sends the recording to be transcribed', async () => {
+    setupUserAgent(IPHONE_UA, 5)
+    renderPage(true)
+    await startRecording()
+    expect(recognitions.Ctor).not.toHaveBeenCalled()
+    // 偽の音量の取得は、大きな声（振幅 0.5）を返す
+    await waitFor(() => expect(isFlowing()).toBe(true))
+    await stopRecording()
+    const form = (interpretCalls()[0][1] as RequestInit).body as FormData
+    expect(form.get('transcript')).toBeNull()
+    expect((form.get('audio') as Blob).size).toBeGreaterThan(0)
+    await waitFor(() => expect(document.querySelector('.source-card__text')?.textContent).toBe('Hello'))
+    expect(await eventTypes()).toContain('recognition_skipped_ios')
+  })
+
+  it('does not move the bars with the voice when the recognition is used', async () => {
+    renderPage()
+    await startRecording()
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)) })
+    expect(recognitions.Ctor).toHaveBeenCalledTimes(1)
+    expect(isFlowing()).toBe(false)
   })
 })

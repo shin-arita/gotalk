@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { acquire, endedEvents, getUserMediaCalls, peekLive, resetKeptMicForTest } from './keptMic'
+import { KEPT_MIC_IDLE_MS, acquire, cancelScheduledClose, close, endedEvents, getUserMediaCalls, peekLive, resetKeptMicForTest, scheduleClose } from './keptMic'
 import { AUDIO_GLOBALS, endTrack, makeFakeStream, saveGlobals, setupDeferredGetUserMedia } from '../test/audioMocks'
 import type { FakeStream } from '../test/audioMocks'
 
@@ -15,6 +15,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   restoreGlobals()
 })
@@ -196,5 +197,77 @@ describe('keptMic', () => {
     expect(getUserMediaCalls()).toBe(1)
     endTrack(stream.tracks[0])
     expect(endedEvents()).toHaveLength(1)
+  })
+})
+
+describe('keptMic: closing', () => {
+  it('close() stops every track once, and the next acquire() opens a new one', async () => {
+    const stream = makeFakeStream([{}, {}])
+    await acquireWith(0, stream)
+    close()
+    close()
+    stream.tracks.forEach(t => expect(t.stop).toHaveBeenCalledTimes(1))
+    expect(peekLive()).toBeNull()
+    const next = makeFakeStream()
+    expect(await acquireWith(1, next)).toBe(next)
+    expect(peekLive()).toBe(next)
+  })
+
+  it('close() while waiting for getUserMedia closes the stream when it arrives', async () => {
+    const promise = acquire()
+    close()
+    const stream = makeFakeStream()
+    await gum.calls[0].resolve(stream)
+    await promise
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
+    expect(peekLive()).toBeNull()
+  })
+
+  it('keeps the arriving stream when acquire() is called again after close()', async () => {
+    void acquire()
+    close()
+    const second = acquire()
+    const stream = makeFakeStream()
+    await gum.calls[0].resolve(stream)
+    expect(await second).toBe(stream)
+    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    expect(peekLive()).toBe(stream)
+  })
+
+  it('does not close the next stream because of a close() before a failed acquire()', async () => {
+    const promise = acquire()
+    close()
+    const rejected = expect(promise).rejects.toBeDefined()
+    await gum.calls[0].reject(new DOMException('denied', 'NotAllowedError'))
+    await rejected
+    const stream = makeFakeStream()
+    await acquireWith(1, stream)
+    expect(peekLive()).toBe(stream)
+  })
+
+  it('scheduleClose() closes after KEPT_MIC_IDLE_MS, counted again from the last call', async () => {
+    vi.useFakeTimers()
+    const stream = makeFakeStream()
+    await acquireWith(0, stream)
+    scheduleClose()
+    vi.advanceTimersByTime(KEPT_MIC_IDLE_MS - 1)
+    scheduleClose()
+    vi.advanceTimersByTime(KEPT_MIC_IDLE_MS - 1)
+    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
+    expect(peekLive()).toBeNull()
+  })
+
+  it('cancelScheduledClose() keeps the microphone, and scheduleClose() without a microphone leaves no timer', async () => {
+    vi.useFakeTimers()
+    scheduleClose()
+    expect(vi.getTimerCount()).toBe(0)
+    const stream = makeFakeStream()
+    await acquireWith(0, stream)
+    scheduleClose()
+    cancelScheduledClose()
+    vi.advanceTimersByTime(KEPT_MIC_IDLE_MS * 2)
+    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
   })
 })

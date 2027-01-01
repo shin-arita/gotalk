@@ -1,11 +1,15 @@
 // ページ全体で1つのマイク（stream）を持つ（docs/speech-flow.md の「マイクの持ち方」）。
-// 録音の後も、画面が外れても、ページを離れるとき（pagehide、unload）も閉じない（ページを離れるときはブラウザが閉じる）。
-// React の部品の外にあるので、通訳の画面から言語の選択の画面に戻っても残る。
-// track の stop() を呼ぶのは acquire() の中（ended の track があるときに取り直す前）だけ。アプリのどこからも、
-// このファイルの外で、この stream の track の stop() を呼ばず、enabled も変えず、listener も付けない
+// 会話が続いている間は開いたまま使い回し、KEPT_MIC_IDLE_MS の間使わなければ閉じる（scheduleClose()）。
+// 裏に回したとき、ページや通訳の画面を離れるときは、すぐ閉じる（close()）。いつ呼ぶかは通訳の画面が決める。
+// この stream の track の stop() を呼ぶのは、このファイルの中だけ。アプリのどこからも、このファイルの外で
+// stop() を呼ばず、enabled も変えず、listener も付けない
 
 // 診断に残す、track の ended の記録の数
 const MAX_ENDED_EVENTS = 20
+
+// 録音も読み上げもしていない時間がこれだけ続いたら、マイクを閉じる（ミリ秒）。短すぎると、会話の途中で相手の返事を
+// 待つ間に閉じて、次の録音のたびに開き直しの待ちとマイクのお知らせが出る
+export const KEPT_MIC_IDLE_MS = 30_000
 
 export interface KeptMicEndedEvent {
   at: number
@@ -15,6 +19,9 @@ export interface KeptMicEndedEvent {
 
 let held: MediaStream | null = null
 let pending: Promise<MediaStream> | null = null
+// getUserMedia を待っている間に close() が呼ばれたか。届いた stream をすぐ閉じる
+let closeOnArrival = false
+let idleTimer: ReturnType<typeof setTimeout> | null = null
 let getUserMediaCallCount = 0
 let endedEventList: KeptMicEndedEvent[] = []
 // ended の listener を付けた track（同じ track に2回付けない）
@@ -50,7 +57,11 @@ const watchEnded = (stream: MediaStream) => {
 // 使える stream を持っていれば、getUserMedia を呼ばずにそれを返す（古い stream を開いたまま上書きしないための守り。
 // 今の経路では、セッションは peekLive() が null のときだけ呼ぶ）。失敗は呼び出し元にそのまま投げる
 export function acquire(): Promise<MediaStream> {
-  if (pending) return pending
+  if (pending) {
+    // 待っている間に閉じることになっていても、新しい録音が使うので閉じない
+    closeOnArrival = false
+    return pending
+  }
   const live = peekLive()
   if (live) return Promise.resolve(live)
   if (held) {
@@ -58,12 +69,18 @@ export function acquire(): Promise<MediaStream> {
     held.getTracks().forEach(t => t.stop())
     held = null
   }
+  closeOnArrival = false
   getUserMediaCallCount += 1
   const requestGeneration = generation
   const request = navigator.mediaDevices.getUserMedia({ audio: true })
     .then((stream) => {
       // reset の後に届いた取得は、held に入れず、見張りもしない（テストの中だけの話なので、stream は止めない）
       if (generation !== requestGeneration) return stream
+      if (closeOnArrival) {
+        // 待っている間に離れた（裏に回した、戻った）。開いたままにしない。待っていた録音は中断されている
+        stream.getTracks().forEach(t => t.stop())
+        return stream
+      }
       held = stream
       watchEnded(stream)
       return stream
@@ -74,6 +91,29 @@ export function acquire(): Promise<MediaStream> {
     })
   pending = request
   return request
+}
+
+// 閉じるまでの時間を数えるのをやめる（録音や読み上げを始めるとき）
+export function cancelScheduledClose(): void {
+  if (idleTimer === null) return
+  clearTimeout(idleTimer)
+  idleTimer = null
+}
+
+// マイクをすぐ閉じる（冪等）。getUserMedia を待っている間なら、届いた stream を閉じる。次の録音は acquire() で開き直す
+export function close(): void {
+  cancelScheduledClose()
+  if (pending) closeOnArrival = true
+  const stream = held
+  held = null
+  stream?.getTracks().forEach(t => t.stop())
+}
+
+// KEPT_MIC_IDLE_MS の後に閉じる。呼び直すと、そこから数え直す
+export function scheduleClose(): void {
+  cancelScheduledClose()
+  if (!held && !pending) return
+  idleTimer = setTimeout(close, KEPT_MIC_IDLE_MS)
 }
 
 // getUserMedia を呼んだ回数（診断とテストのため）
@@ -88,6 +128,8 @@ export function endedEvents(): KeptMicEndedEvent[] {
 
 // テストのためだけ。持っている stream、待っている Promise、回数、記録を空にする（track は止めない）。本番のコードからは呼ばない
 export function resetKeptMicForTest(): void {
+  cancelScheduledClose()
+  closeOnArrival = false
   held = null
   pending = null
   getUserMediaCallCount = 0
