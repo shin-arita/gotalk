@@ -75,8 +75,7 @@ func isIntroducedFullName(tokens []tokenizer.Token, i int) bool {
 		return false
 	}
 	family, given := tokens[i].Features(), tokens[i+1].Features()
-	isFamily := isNameKind(family, "姓")
-	if !isFamily && propNounTypeFromFeatures(family) != propNounPlace {
+	if !isNameKind(family, "姓") && propNounTypeFromFeatures(family) != propNounPlace {
 		return false
 	}
 	// さん and 様 are 接尾・人名, 市 and 県 are 接尾・地域
@@ -93,12 +92,11 @@ func isIntroducedFullName(tokens []tokenizer.Token, i int) bool {
 	}
 	topic := surface(j) == "は"
 	myName := topic && surface(j-1) == "名前" && surface(j-2) == "の" && jaPronouns[surface(j-3)]
-	nameOnly := topic && surface(j-1) == "名前" && j == 1
 	self := topic && jaPronouns[surface(j-1)]
 
 	switch surface(i + 2) {
 	case "です", "。", "、", " ", "　", "":
-		return myName || (nameOnly && isFamily)
+		return myName
 	case "と":
 		called := surface(i+3) == "申し" || surface(i+3) == "もうし" || surface(i+3) == "いい" || surface(i+3) == "言い"
 		return called && (myName || self)

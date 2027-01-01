@@ -16,7 +16,7 @@ func TestNameOrder_Protected(t *testing.T) {
 		// the given name is not in the dictionary, but the speaker introduces themself
 		{"私の名前は有田新です 駅はどこですか", "私の名前はShin Aritaです 駅はどこですか", "私の名前はArita Shinです 駅はどこですか"},
 		{"私は有田新と申します", "私はShin Aritaと申します", "私はArita Shinと申します"},
-		{"名前は中村さくらです", "名前はSakura Nakamuraです", "名前はNakamura Sakuraです"},
+		{"僕の名前は中村さくらです", "僕の名前はSakura Nakamuraです", "僕の名前はNakamura Sakuraです"},
 		// not known which part is which, or not a full name: nothing is swapped
 		{"太郎田中です", "Taro Tanakaです", "Taro Tanakaです"},
 		{"田中山田です", "Tanaka山田です", "Tanaka山田です"},
@@ -27,6 +27,7 @@ func TestNameOrder_Protected(t *testing.T) {
 		{"大学の名前は福岡大学です", "大学の名前はFukuokadaigakuです", "大学の名前はFukuokadaigakuです"},
 		{"名前は福岡大学です", "名前はFukuokadaigakuです", "名前はFukuokadaigakuです"},
 		{"私は福岡大学です", "私はFukuokadaigakuです", "私はFukuokadaigakuです"},
+		{"名前は田中商店です", "名前はTanaka商店です", "名前はTanaka商店です"},
 		{"私の会社は田中商店と申します", "私の会社はTanaka商店と申します", "私の会社はTanaka商店と申します"},
 		{"私の名前は京都市です", "私の名前はKyoto市です", "私の名前はKyoto市です"},
 		{"駅の名前は博多駅です", "駅の名前はHakata駅です", "駅の名前はHakata駅です"},
