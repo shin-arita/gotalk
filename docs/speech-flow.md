@@ -169,6 +169,7 @@ iPhone は、マイクを開いていないときの `AudioContext` を効果音
 
 - 録音のときに `getUserMedia` で開きます。録音の後はすぐには閉じず、録音も読み上げもしていない時間が 30 秒（`KEPT_MIC_IDLE_MS`）続いたら閉じます（track をすべて `stop()` します）。状態が `starting`、`recording`、`stopping`、`speaking` の間は数えず、それ以外の状態に変わるたびに 30 秒を数え直します（`changeStatus` が `keptMic.cancelScheduledClose()` と `keptMic.scheduleClose()` を呼びます）
 - 離れるとき（`hidden`、`pagehide`、戻る、外れる）は、録音の資源を片付けた後に、すぐ閉じます（`keptMic.close()`）。`getUserMedia` を待っている間に離れたときは、後から届いた stream をすぐ閉じます。閉じる前に次の録音を始めたときは、閉じずにその録音で使います
+- 文字の入力と編集を始めたとき（[ui.md](ui.md) の「原文の入力と編集」）も、すぐ閉じます。読み上げの間に始めたときは、読み上げが終わってから 30 秒を数えます
 - `track.enabled` は変えません（無効にしても iPhone のマイクの表示は消えず、次の録音が壊れたため。実機の記録）
 - 閉じた後の録音では、`getUserMedia` でもう一度開きます。そのとき、iPhone の Chrome などでは「マイクへのアクセスが許可されています」のお知らせがもう一度出ることがあります
 - 次の録音では、持っている stream に track が1本以上あり、どれも `ended` でなければ、そのまま使います。track がない、または `ended` の track があるときだけ、古い track をすべて `stop()` してから `getUserMedia` で取り直します。track の `stop()` を呼ぶのは、`keptMic` の中（ここと `close()`）だけです

@@ -936,10 +936,13 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
       changeEditing(true)
     })
     const el = editRef.current
-    if (!el) return
-    fitEditHeight(el)
-    el.focus()
-    el.setSelectionRange(el.value.length, el.value.length)
+    if (el) {
+      fitEditHeight(el)
+      el.focus()
+      el.setSelectionRange(el.value.length, el.value.length)
+    }
+    // 打っている間はマイクを使わないので、すぐ閉じる（読み上げの間は閉じず、終わってから時間を数える）
+    if (statusRef.current !== 'speaking') keptMic.close()
   }
 
   const handleEditConfirm = () => {

@@ -538,6 +538,32 @@ describe('InterpreterPage closes the microphone', () => {
   })
 })
 
+describe('InterpreterPage closes the microphone for typing', () => {
+  const openEditor = async () => { await act(async () => { fireEvent.click(screen.getByRole('button', { name: '編集' })) }) }
+
+  it('closes at once when typing starts, and opens it again for the next recording', async () => {
+    renderPage()
+    await recordAndTranslate()
+    await openEditor()
+    expect(streams[0].tracks[0].stop).toHaveBeenCalledTimes(1)
+    await act(async () => { fireEvent.keyDown(screen.getByRole('textbox', { name: '原文を編集' }), { key: 'Escape' }) })
+    await startRecording()
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not close while reading aloud, and closes after the reading when typing started during it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderPage()
+    await recordAndTranslate()
+    await speak()
+    await openEditor()
+    expect(streams[0].tracks[0].stop).not.toHaveBeenCalled()
+    act(() => { lastSource().onended?.() })
+    await act(async () => { vi.advanceTimersByTime(KEPT_MIC_IDLE_MS) })
+    expect(streams[0].tracks[0].stop).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('InterpreterPage on iPhone', () => {
   const isFlowing = () => document.querySelector('.recording-overlay__bars--flowing') !== null
 
