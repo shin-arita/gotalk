@@ -860,9 +860,9 @@ func TestTranslateHandler_DonKihote(t *testing.T) {
 	}
 }
 
-// TestTranslateHandler_EnglishIntroName verifies that English names following "my name is"
-// are passed raw to OpenAI when translating en→ja. Placeholder protection is intentionally
-// disabled for this direction because the katakana fallback was producing reversed/garbled names.
+// TestTranslateHandler_EnglishIntroName verifies that a name after "my name is" is passed raw to OpenAI
+// when translating en→ja, so that it comes back in katakana. Only a Japanese full name has a placeholder
+// there (TestEnglishToFamilyNameFirst).
 func TestTranslateHandler_EnglishIntroName(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	var capturedBodies []string
@@ -870,12 +870,12 @@ func TestTranslateHandler_EnglishIntroName(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		capturedBodies = append(capturedBodies, string(b))
 		if len(capturedBodies) == 1 {
-			result := `{"sourceLanguage":"en","targetLanguage":"ja","translatedText":"私の名前はシン アリタです。"}`
+			result := `{"sourceLanguage":"en","targetLanguage":"ja","translatedText":"私の名前はマイケル・ジャクソンです。"}`
 			return fakeHTTPResponse(http.StatusOK, openAITextResponse(result)), nil
 		}
-		return fakeHTTPResponse(http.StatusOK, openAITextResponse("My name is shin arita.")), nil
+		return fakeHTTPResponse(http.StatusOK, openAITextResponse("My name is michael jackson.")), nil
 	})
-	body := `{"text":"my name is shin arita","languages":[{"id":"en","label":"English"},{"id":"ja","label":"Japanese"}]}`
+	body := `{"text":"my name is michael jackson","languages":[{"id":"en","label":"English"},{"id":"ja","label":"Japanese"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/api/translate", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -891,14 +891,14 @@ func TestTranslateHandler_EnglishIntroName(t *testing.T) {
 	if strings.Contains(firstPrompt, "__GT_PROPN_000__") {
 		t.Errorf("placeholder appeared in translate prompt — English names must not be protected for en→ja")
 	}
-	if !strings.Contains(firstPrompt, "shin arita") {
-		t.Errorf(`"shin arita" should appear raw in translate prompt`)
+	if !strings.Contains(firstPrompt, "michael jackson") {
+		t.Errorf(`"michael jackson" should appear raw in translate prompt`)
 	}
 	var resp TranslateResponse
 	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
 		t.Fatal(err)
 	}
-	if resp.TranslatedText != "私の名前はシン アリタです。" {
+	if resp.TranslatedText != "私の名前はマイケル・ジャクソンです。" {
 		t.Errorf("translatedText=%q", resp.TranslatedText)
 	}
 }
@@ -1194,9 +1194,9 @@ func TestTranslateHandler_BackTranslatePlaceholderDropped_RetrySucceeds(t *testi
 	}
 }
 
-// TestInterpretHandler_EnglishIntroName verifies that English names following "I am" are
-// passed raw to OpenAI when translating en→ja. Placeholder protection is intentionally
-// disabled for this direction because the katakana fallback was producing reversed/garbled names.
+// TestInterpretHandler_EnglishIntroName verifies that a name after "I am" is passed raw to OpenAI when
+// translating en→ja, so that it comes back in katakana. Only a Japanese full name has a placeholder
+// there (TestEnglishToFamilyNameFirst).
 func TestInterpretHandler_EnglishIntroName(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	var capturedBodies []string
@@ -1204,16 +1204,16 @@ func TestInterpretHandler_EnglishIntroName(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		capturedBodies = append(capturedBodies, string(b))
 		if len(capturedBodies) == 1 {
-			return fakeHTTPResponse(http.StatusOK, openAITextResponse("私は タロ スズキです。")), nil
+			return fakeHTTPResponse(http.StatusOK, openAITextResponse("私はマイケル・ジャクソンです。")), nil
 		}
-		return fakeHTTPResponse(http.StatusOK, openAITextResponse("I am taro suzuki.")), nil
+		return fakeHTTPResponse(http.StatusOK, openAITextResponse("I am michael jackson.")), nil
 	})
 	req, err := buildInterpretRequestWithTranscript(
 		testRecording,
 		`{"id":"en","label":"English"}`,
 		`{"id":"ja","label":"Japanese"}`,
 		"en",
-		"I am taro suzuki",
+		"I am michael jackson",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -1231,14 +1231,14 @@ func TestInterpretHandler_EnglishIntroName(t *testing.T) {
 	if strings.Contains(firstPrompt, "__GT_PROPN_000__") {
 		t.Errorf("placeholder appeared in translate prompt — English names must not be protected for en→ja")
 	}
-	if !strings.Contains(firstPrompt, "taro suzuki") {
-		t.Errorf(`"taro suzuki" should appear raw in translate prompt`)
+	if !strings.Contains(firstPrompt, "michael jackson") {
+		t.Errorf(`"michael jackson" should appear raw in translate prompt`)
 	}
 	var resp InterpretResponse
 	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
 		t.Fatal(err)
 	}
-	if resp.TranslatedText != "私は タロ スズキです。" {
+	if resp.TranslatedText != "私はマイケル・ジャクソンです。" {
 		t.Errorf("translatedText=%q", resp.TranslatedText)
 	}
 }

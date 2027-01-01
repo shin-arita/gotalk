@@ -42,7 +42,8 @@ const (
 	maxTranslationRetries = 1
 
 	// Maximum OpenAI calls for one request (docs/rate-limit-design.md 5.4).
-	//   - translation: protected path = translation + retry + back-translation + retry; unprotected
+	//   - translation: protected path = translation + retry + back-translation + retry (or, without
+	//     retries, both again when a part of the text was left out); unprotected
 	//     path = translation (with language detection) + back-translation, and both again when a part
 	//     of the text was left out (backTranslateWhole). The protected path
 	//     falls back to the unprotected one only before its first OpenAI call, so the maximum is

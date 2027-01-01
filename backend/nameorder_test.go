@@ -113,10 +113,11 @@ func TestNameOrderFamilyFirst_KeepsOtherNames(t *testing.T) {
 }
 
 // "My name is" goes through the protection, which keeps the name as it was said, only between English
-// and Thai. In the other languages OpenAI gets the name itself and the rule for the order.
+// and Thai. In the other languages OpenAI gets the name itself and the rule for the order, unless it is
+// a Japanese full name (TestEnglishToFamilyNameFirst).
 func TestEnglishIntroName_ByTarget(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
-	const text = "My name is Shin Arita"
+	const text = "My name is Emily Tanaka"
 	for _, tc := range []struct {
 		tgt       string
 		protected bool
@@ -126,7 +127,7 @@ func TestEnglishIntroName_ByTarget(t *testing.T) {
 		other := `{"id":"` + tgt.ID + `","label":"` + tgt.Label + `"}`
 		replies := []string{openAITextResponse("X __GT_PROPN_000__"), openAITextResponse("My name is __GT_PROPN_000__")}
 		if !tc.protected {
-			replies = []string{openAITextResponse(`{"sourceLanguage":"en","targetLanguage":"` + tc.tgt + `","translatedText":"X Arita Shin"}`), openAITextResponse(text)}
+			replies = []string{openAITextResponse(`{"sourceLanguage":"en","targetLanguage":"` + tc.tgt + `","translatedText":"X Tanaka Emily"}`), openAITextResponse(text)}
 		}
 		for _, langs := range []string{"[" + en + "," + other + "]", "[" + other + "," + en + "]"} {
 			mock := newRecordingMock(t, replies...)
@@ -134,7 +135,7 @@ func TestEnglishIntroName_ByTarget(t *testing.T) {
 			checkIntroName(t, "translate "+langs, rec, mock, tc.tgt, tc.protected)
 		}
 		if !tc.protected {
-			replies[0] = openAITextResponse("X Arita Shin")
+			replies[0] = openAITextResponse("X Tanaka Emily")
 		}
 		mock := newRecordingMock(t, replies...)
 		req, err := buildInterpretRequestWithTranscript(testRecording, other, en, "en", text)
@@ -149,15 +150,15 @@ func TestEnglishIntroName_ByTarget(t *testing.T) {
 
 func checkIntroName(t *testing.T, name string, rec *httptest.ResponseRecorder, mock *recordingMock, tgt string, protected bool) {
 	t.Helper()
-	want := "X Arita Shin"
+	want := "X Tanaka Emily"
 	if protected {
-		want = "X Shin Arita"
+		want = "X Emily Tanaka"
 	}
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, `"sourceLanguage":"en"`) || !strings.Contains(body, `"targetLanguage":"`+tgt+`"`) || !strings.Contains(body, want) {
 		t.Errorf("%s: status=%d body=%s", name, rec.Code, body)
 	}
-	if first := mock.inputs[0].Input; len(mock.inputs) != 2 || strings.Contains(first, "My name is Shin Arita\"") == protected || strings.Contains(first, nameOrderFamilyFirst) == protected {
+	if first := mock.inputs[0].Input; len(mock.inputs) != 2 || strings.Contains(first, "My name is Emily Tanaka\"") == protected || strings.Contains(first, nameOrderFamilyFirst) == protected {
 		t.Errorf("%s: calls=%d prompt=%s", name, len(mock.inputs), first)
 	}
 }
@@ -167,7 +168,7 @@ func TestTranslateHandler_NameOrderRuleInThePrompts(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	for _, tc := range []struct{ text, source, target, rule, back string }{
 		{"わたしのなまえはありたしんです", "ja", "en", nameOrderSwap, nameOrderBack},
-		{"my name is shin arita", "en", "ja", nameOrderFamilyFirst, nameOrderSwap},
+		{"my name is minjun kim", "en", "ja", nameOrderFamilyFirst, nameOrderSwap},
 	} {
 		mock := newRecordingMock(t, openAITextResponse(`{"sourceLanguage":"`+tc.source+`","targetLanguage":"`+tc.target+`","translatedText":"x"}`), openAITextResponse("back"))
 		req := httptest.NewRequest(http.MethodPost, "/api/translate", strings.NewReader(`{"text":"`+tc.text+`","languages":[{"id":"ja","label":"Japanese"},{"id":"en","label":"English"}]}`))

@@ -35,8 +35,10 @@ func leftPartOut(source, backTranslation string) bool {
 
 // backTranslateWhole back-translates translated, a translation of text from src into tgt. When that
 // shows that a part of the text was left out, it translates once more, and returns the second
-// translation with its back-translation. So it makes one call, or three.
+// translation with its back-translation. So it makes one call, or three. Both translations get the
+// Japanese names family name first where the target language has them so (familyNameFirst).
 func backTranslateWhole(ctx context.Context, apiKey, model string, src, tgt LangInfo, text, translated string) (string, string, error) {
+	translated = familyNameFirst(src, tgt, text, translated)
 	back, err := callOpenAI(ctx, apiKey, model, backTranslatePrompt(src, tgt, translated))
 	if err != nil || !leftPartOut(text, stripOuterQuotes(back)) {
 		return translated, back, err
@@ -46,6 +48,7 @@ func backTranslateWhole(ctx context.Context, apiKey, model string, src, tgt Lang
 	if err != nil {
 		return "", "", err
 	}
+	translated = familyNameFirst(src, tgt, text, translated)
 	back, err = callOpenAI(ctx, apiKey, model, backTranslatePrompt(src, tgt, translated))
 	return translated, back, err
 }
