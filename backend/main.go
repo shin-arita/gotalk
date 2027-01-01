@@ -521,11 +521,11 @@ func translatePrompt(src, tgt LangInfo, text string) string {
 			"- STRICT: Translate the input text exactly as written. Do NOT fix typos, garbled text, or apparent speech recognition mistakes.\n"+
 			"- NEVER generate proper nouns (names, places, etc.) not explicitly present in the input.\n"+
 			"- If the input is unnatural or garbled, translate it as-is without attempting to repair it.\n"+
-			"- Proper nouns that DO appear in the input must NOT be semantically translated; keep the original form or romanize phonetically.\n"+
+			"- %s\n"+
 			"- %s\n"+
 			"- Placeholder は変更・削除・分割・翻訳せず、完全一致で保持すること。\n\n"+
 			"Text: %q",
-		src.Label, tgt.Label, tgt.ID, nameOrderRule(src.ID, tgt.ID), text,
+		src.Label, tgt.Label, tgt.ID, properNounRule+nameFormRule(tgt), nameOrderRule(src.ID, tgt.ID), text,
 	)
 }
 
@@ -694,7 +694,7 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 				"- STRICT: Translate the input text exactly as written. Do NOT fix typos, garbled text, or apparent speech recognition mistakes.\n"+
 				"- NEVER generate proper nouns (names, places, etc.) not explicitly present in the input. Example: 'でありか新' must NOT become 'Arida Shin' — translate those exact characters as-is.\n"+
 				"- If the input is unnatural or garbled, translate it as-is without attempting to repair it.\n"+
-				"- Proper nouns that DO appear in the input must NOT be semantically translated; keep the original form or romanize phonetically.\n"+
+				"- "+properNounRule+nameFormRule(lang0, lang1)+"\n"+
 				"- "+pairNameOrderRule(lang0.ID, lang1.ID)+"\n"+
 				"- Do NOT force the input into a candidate language if it clearly belongs to neither.\n"+
 				"- Use language IDs (not labels) for sourceLanguage and targetLanguage.\n"+
