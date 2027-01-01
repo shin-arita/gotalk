@@ -160,48 +160,49 @@ func collapseLongVowels(s string) string {
 	return s
 }
 
+var compoundKata = map[string]string{
+	"キャ": "kya", "キュ": "kyu", "キョ": "kyo",
+	"シャ": "sha", "シュ": "shu", "ショ": "sho",
+	"チャ": "cha", "チュ": "chu", "チョ": "cho",
+	"ニャ": "nya", "ニュ": "nyu", "ニョ": "nyo",
+	"ヒャ": "hya", "ヒュ": "hyu", "ヒョ": "hyo",
+	"ミャ": "mya", "ミュ": "myu", "ミョ": "myo",
+	"リャ": "rya", "リュ": "ryu", "リョ": "ryo",
+	"ギャ": "gya", "ギュ": "gyu", "ギョ": "gyo",
+	"ジャ": "ja", "ジュ": "ju", "ジョ": "jo",
+	"ビャ": "bya", "ビュ": "byu", "ビョ": "byo",
+	"ピャ": "pya", "ピュ": "pyu", "ピョ": "pyo",
+	"ファ": "fa", "フィ": "fi", "フェ": "fe", "フォ": "fo",
+	"ウィ": "wi", "ウェ": "we", "ウォ": "wo",
+	"ヴァ": "va", "ヴィ": "vi", "ヴェ": "ve", "ヴォ": "vo",
+}
+
 func compoundKataMap(a, b rune) (string, bool) {
-	key := string([]rune{a, b})
-	m := map[string]string{
-		"キャ": "kya", "キュ": "kyu", "キョ": "kyo",
-		"シャ": "sha", "シュ": "shu", "ショ": "sho",
-		"チャ": "cha", "チュ": "chu", "チョ": "cho",
-		"ニャ": "nya", "ニュ": "nyu", "ニョ": "nyo",
-		"ヒャ": "hya", "ヒュ": "hyu", "ヒョ": "hyo",
-		"ミャ": "mya", "ミュ": "myu", "ミョ": "myo",
-		"リャ": "rya", "リュ": "ryu", "リョ": "ryo",
-		"ギャ": "gya", "ギュ": "gyu", "ギョ": "gyo",
-		"ジャ": "ja", "ジュ": "ju", "ジョ": "jo",
-		"ビャ": "bya", "ビュ": "byu", "ビョ": "byo",
-		"ピャ": "pya", "ピュ": "pyu", "ピョ": "pyo",
-		"ファ": "fa", "フィ": "fi", "フェ": "fe", "フォ": "fo",
-		"ウィ": "wi", "ウェ": "we", "ウォ": "wo",
-		"ヴァ": "va", "ヴィ": "vi", "ヴェ": "ve", "ヴォ": "vo",
-	}
-	r, ok := m[key]
+	r, ok := compoundKata[string([]rune{a, b})]
 	return r, ok
 }
 
+var singleKata = map[rune]string{
+	'ア': "a", 'イ': "i", 'ウ': "u", 'エ': "e", 'オ': "o",
+	'カ': "ka", 'キ': "ki", 'ク': "ku", 'ケ': "ke", 'コ': "ko",
+	'サ': "sa", 'シ': "shi", 'ス': "su", 'セ': "se", 'ソ': "so",
+	'タ': "ta", 'チ': "chi", 'ツ': "tsu", 'テ': "te", 'ト': "to",
+	'ナ': "na", 'ニ': "ni", 'ヌ': "nu", 'ネ': "ne", 'ノ': "no",
+	'ハ': "ha", 'ヒ': "hi", 'フ': "fu", 'ヘ': "he", 'ホ': "ho",
+	'マ': "ma", 'ミ': "mi", 'ム': "mu", 'メ': "me", 'モ': "mo",
+	'ヤ': "ya", 'ユ': "yu", 'ヨ': "yo",
+	'ラ': "ra", 'リ': "ri", 'ル': "ru", 'レ': "re", 'ロ': "ro",
+	'ワ': "wa", 'ヲ': "o", 'ン': "n",
+	'ガ': "ga", 'ギ': "gi", 'グ': "gu", 'ゲ': "ge", 'ゴ': "go",
+	'ザ': "za", 'ジ': "ji", 'ズ': "zu", 'ゼ': "ze", 'ゾ': "zo",
+	'ダ': "da", 'ヂ': "ji", 'ヅ': "zu", 'デ': "de", 'ド': "do",
+	'バ': "ba", 'ビ': "bi", 'ブ': "bu", 'ベ': "be", 'ボ': "bo",
+	'パ': "pa", 'ピ': "pi", 'プ': "pu", 'ペ': "pe", 'ポ': "po",
+	'ヴ': "vu",
+}
+
 func singleKataMap(ch rune) (string, bool) {
-	m := map[rune]string{
-		'ア': "a", 'イ': "i", 'ウ': "u", 'エ': "e", 'オ': "o",
-		'カ': "ka", 'キ': "ki", 'ク': "ku", 'ケ': "ke", 'コ': "ko",
-		'サ': "sa", 'シ': "shi", 'ス': "su", 'セ': "se", 'ソ': "so",
-		'タ': "ta", 'チ': "chi", 'ツ': "tsu", 'テ': "te", 'ト': "to",
-		'ナ': "na", 'ニ': "ni", 'ヌ': "nu", 'ネ': "ne", 'ノ': "no",
-		'ハ': "ha", 'ヒ': "hi", 'フ': "fu", 'ヘ': "he", 'ホ': "ho",
-		'マ': "ma", 'ミ': "mi", 'ム': "mu", 'メ': "me", 'モ': "mo",
-		'ヤ': "ya", 'ユ': "yu", 'ヨ': "yo",
-		'ラ': "ra", 'リ': "ri", 'ル': "ru", 'レ': "re", 'ロ': "ro",
-		'ワ': "wa", 'ヲ': "o", 'ン': "n",
-		'ガ': "ga", 'ギ': "gi", 'グ': "gu", 'ゲ': "ge", 'ゴ': "go",
-		'ザ': "za", 'ジ': "ji", 'ズ': "zu", 'ゼ': "ze", 'ゾ': "zo",
-		'ダ': "da", 'ヂ': "ji", 'ヅ': "zu", 'デ': "de", 'ド': "do",
-		'バ': "ba", 'ビ': "bi", 'ブ': "bu", 'ベ': "be", 'ボ': "bo",
-		'パ': "pa", 'ピ': "pi", 'プ': "pu", 'ペ': "pe", 'ポ': "po",
-		'ヴ': "vu",
-	}
-	r, ok := m[ch]
+	r, ok := singleKata[ch]
 	return r, ok
 }
 
@@ -418,6 +419,15 @@ func extractProperNouns(text string) ([]propNounEntry, error) {
 
 	var raws []rawEntry
 	surfaceIndex := map[string]int{} // surface → index in raws
+
+	// A full name in katakana (アリタ シン) comes first: its words are not in the dictionary as names.
+	for _, n := range katakanaFullNames(text) {
+		if _, exists := surfaceIndex[n.surface]; exists {
+			continue
+		}
+		surfaceIndex[n.surface] = len(raws)
+		raws = append(raws, rawEntry{surface: n.surface, readings: []string{n.family, n.given}, ptype: propNounPerson, fullName: true})
+	}
 
 	for i := 0; i < len(tokens); i++ {
 		tok := tokens[i]
@@ -679,11 +689,19 @@ func buildRetryPrompt(basePrompt string, missingPlaceholders []string) string {
 	return sb.String()
 }
 
+// onlyPlaceholders reports whether text has no words besides the placeholders.
+func onlyPlaceholders(text string, entries []propNounEntry) bool {
+	for _, e := range entries {
+		text = strings.ReplaceAll(text, e.Placeholder, "")
+	}
+	return lettersOnly(text) == ""
+}
+
 // runProtectedTranslation runs the full protection pipeline:
-// 1. Extract proper nouns
+// 1. Extract proper nouns with extract
 // 2. Replace with placeholders (and validate the replaced text itself)
 // 3. Call translate
-// 4. Validate (retry once on failure; maxTranslationRetries)
+// 4. Validate (retry once on failure, or when only the names came back; maxTranslationRetries)
 // 5. Call back-translate
 // 6. Validate (retry once on failure; maxTranslationRetries)
 // So it makes at most maxTranslationCalls OpenAI calls, all with ctx.
@@ -699,6 +717,7 @@ func runProtectedTranslation(
 	ctx context.Context,
 	apiKey, model string,
 	text string,
+	extract func(string) ([]propNounEntry, error),
 	translatePromptFn func(placeholderText string) string,
 	backTranslatePromptFn func(translatedRaw string) string,
 ) (translatedRaw, backTranslationRaw string, entries []propNounEntry, err error) {
@@ -710,7 +729,7 @@ func runProtectedTranslation(
 		return "", "", nil, nil
 	}
 
-	entries, err = extractAllProperNouns(text)
+	entries, err = extract(text)
 	if err != nil {
 		log.Printf("WARN: proper noun extraction failed: %v", err)
 		return "", "", nil, err
@@ -749,10 +768,16 @@ func runProtectedTranslation(
 		return "", "", entries, fmt.Errorf("translation failed: %w", err)
 	}
 	debugLog("OpenAI 翻訳 生レスポンス: %q", translatedRaw)
+	retryPrompt := ""
 	if valErr := validatePlaceholders(translatedRaw, entries, expected); valErr != nil {
 		missing := collectMissingPlaceholders(translatedRaw, expected)
 		debugLog("プレースホルダ欠落 (翻訳): %v — 再翻訳します", missing)
-		retryPrompt := buildRetryPrompt(txPrompt, missing)
+		retryPrompt = buildRetryPrompt(txPrompt, missing)
+	} else if onlyPlaceholders(translatedRaw, entries) && !onlyPlaceholders(placeholderText, entries) {
+		log.Printf("WARN: the translation has only the names: text runes=%d; translating again", logRunes(text))
+		retryPrompt = txPrompt + wholeTextRetry
+	}
+	if retryPrompt != "" {
 		translatedRaw, err = callOpenAI(ctx, apiKey, model, retryPrompt)
 		if err != nil {
 			return "", "", entries, fmt.Errorf("translation retry failed: %w", err)

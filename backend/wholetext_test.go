@@ -39,20 +39,21 @@ func TestWholeTextRuleInThePrompts(t *testing.T) {
 	}
 }
 
-// The typed "My name is Shin Arita" came back as "シン・アリタ" (found on the staging server).
+// The typed "My name is Shin Arita" came back as "シン・アリタ" (found on the staging server). A Japanese name
+// has a placeholder now (TestEnglishToFamilyNameFirst), so this has a Western one.
 func TestTranslateHandler_PartLeftOut(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
-	const text = "My name is Shin Arita"
-	part := openAITextResponse(`{"sourceLanguage":"en","targetLanguage":"ja","translatedText":"シン・アリタ"}`)
-	whole := "私の名前はシン・アリタです"
+	const text = "My name is Michael Jackson"
+	part := openAITextResponse(`{"sourceLanguage":"en","targetLanguage":"ja","translatedText":"マイケル・ジャクソン"}`)
+	whole := "私の名前はマイケル・ジャクソンです"
 	for _, tc := range []struct {
 		name, want string
 		replies    []string
 		calls      int
 	}{
-		{"translated again", whole, []string{part, openAITextResponse("Shin Arita"), openAITextResponse(whole), openAITextResponse("My name is Shin Arita")}, 4},
-		{"still a part: no third translation", "シン・アリタ", []string{part, openAITextResponse("Shin Arita"), openAITextResponse("シン・アリタ"), openAITextResponse("Shin Arita")}, 4},
-		{"whole at once", whole, []string{openAITextResponse(`{"sourceLanguage":"en","targetLanguage":"ja","translatedText":"` + whole + `"}`), openAITextResponse("My name is Shin Arita")}, 2},
+		{"translated again", whole, []string{part, openAITextResponse("Michael Jackson"), openAITextResponse(whole), openAITextResponse("My name is Michael Jackson")}, 4},
+		{"still a part: no third translation", "マイケル・ジャクソン", []string{part, openAITextResponse("Michael Jackson"), openAITextResponse("マイケル・ジャクソン"), openAITextResponse("Michael Jackson")}, 4},
+		{"whole at once", whole, []string{openAITextResponse(`{"sourceLanguage":"en","targetLanguage":"ja","translatedText":"` + whole + `"}`), openAITextResponse("My name is Michael Jackson")}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mock := newRecordingMock(t, tc.replies...)
@@ -76,14 +77,14 @@ func TestTranslateHandler_PartLeftOut(t *testing.T) {
 
 func TestInterpretHandler_PartLeftOut(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
-	mock := newRecordingMock(t, openAITextResponse("シン・アリタ"), openAITextResponse("Shin Arita"), openAITextResponse("私の名前はシン・アリタです"), openAITextResponse("My name is Shin Arita"))
-	req, err := buildInterpretRequestWithTranscript(testRecording, `{"id":"en","label":"English"}`, `{"id":"ja","label":"Japanese"}`, "en", "My name is Shin Arita")
+	mock := newRecordingMock(t, openAITextResponse("マイケル・ジャクソン"), openAITextResponse("Michael Jackson"), openAITextResponse("私の名前はマイケル・ジャクソンです"), openAITextResponse("My name is Michael Jackson"))
+	req, err := buildInterpretRequestWithTranscript(testRecording, `{"id":"en","label":"English"}`, `{"id":"ja","label":"Japanese"}`, "en", "My name is Michael Jackson")
 	if err != nil {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
 	interpretHandler(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "私の名前はシン・アリタです") || len(mock.inputs) != 4 {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "私の名前はマイケル・ジャクソンです") || len(mock.inputs) != 4 {
 		t.Errorf("status=%d calls=%d body=%s", rec.Code, len(mock.inputs), rec.Body.String())
 	}
 }

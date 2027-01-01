@@ -431,11 +431,20 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 	// A name after "my name is" is protected only when it stays as it was said. A language that puts the
 	// family name first needs the name itself in the prompt (nameOrderFamilyFirst).
 	useProtection := (srcLang.ID == "ja" && hasJapaneseChars(transcribedText)) || (givenNameFirst[tgtLang.ID] && hasIntroPatterns(transcribedText))
+	extract := extractAllProperNouns
+	// Only a Japanese full name (Taro Tanaka) gets a placeholder there, because its form is known.
+	if givenNameFirst[srcLang.ID] && !givenNameFirst[tgtLang.ID] && len(latinFullNames(transcribedText)) > 0 {
+		useProtection = true
+		extract = func(text string) ([]propNounEntry, error) {
+			return extractLatinFullNames(text, srcLang.ID, tgtLang.ID), nil
+		}
+	}
 
 	if useProtection {
 		translatedRaw, backTranslationRaw, entries, perr := runProtectedTranslation(
 			ctx, apiKey, model,
 			transcribedText,
+			extract,
 			func(placeholderText string) string {
 				return translatePrompt(srcLang, tgtLang, placeholderText)
 			},
@@ -617,15 +626,32 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	// An English name is protected only when it stays as it was said (see interpretHandler).
 	useProtection := (jaInCandidates && hasJaChars) || (givenNameFirst[lang0.ID] && givenNameFirst[lang1.ID] && hasIntroPatterns(req.Text))
+	extract := extractAllProperNouns
+	// A Japanese full name (Taro Tanaka) in an English text gets a placeholder too, when the other
+	// language is not written in Latin letters, so that the text can only be English.
+	tgtOfEnglish := ""
+	if lang0.ID == "en" {
+		tgtOfEnglish = lang1.ID
+	} else if lang1.ID == "en" {
+		tgtOfEnglish = lang0.ID
+	}
+	latinNames := tgtOfEnglish != "" && tgtOfEnglish != "vi" && !givenNameFirst[tgtOfEnglish] &&
+		onlyLatinLetters(req.Text) && len(latinFullNames(req.Text)) > 0
+	if latinNames {
+		useProtection = true
+		extract = func(text string) ([]propNounEntry, error) {
+			return extractLatinFullNames(text, "en", tgtOfEnglish), nil
+		}
+	}
 
 	var srcLang, tgtLang LangInfo
 	var translatedText, backTranslation, ttsText string
 
 	if useProtection {
 		// sourceLanguage determined here, not by OpenAI: Japanese for Japanese text, and English for
-		// "my name is"
+		// "my name is" and for a Japanese name in Latin letters
 		spoken := "en"
-		if jaInCandidates {
+		if jaInCandidates && !latinNames {
 			spoken = "ja"
 		}
 		srcLang, tgtLang = lang0, lang1
@@ -636,6 +662,7 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 		translatedRaw, backTranslationRaw, entries, perr := runProtectedTranslation(
 			ctx, apiKey, model,
 			req.Text,
+			extract,
 			func(placeholderText string) string {
 				return translatePrompt(srcLang, tgtLang, placeholderText)
 			},
