@@ -286,6 +286,8 @@ export const AUDIO_GLOBALS: [object, string][] = [
   [globalThis.URL, 'revokeObjectURL'],
   [document, 'visibilityState'],
   [globalThis.navigator, 'audioSession'],
+  [globalThis.navigator, 'userAgent'],
+  [globalThis.navigator, 'maxTouchPoints'],
 ]
 
 export interface FakeAudioSession {
@@ -326,4 +328,12 @@ export function firePageTransition(type: 'pagehide' | 'pageshow', persisted: boo
   const event = new Event(type)
   Object.defineProperty(event, 'persisted', { value: persisted })
   window.dispatchEvent(event)
+}
+
+export const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1'
+
+// ブラウザの種類を変える（saveGlobals(AUDIO_GLOBALS) で元に戻る）
+export function setupUserAgent(userAgent: string, maxTouchPoints = 0) {
+  Object.defineProperty(globalThis.navigator, 'userAgent', { value: userAgent, configurable: true })
+  Object.defineProperty(globalThis.navigator, 'maxTouchPoints', { value: maxTouchPoints, configurable: true })
 }

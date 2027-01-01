@@ -180,31 +180,33 @@ describe('InterpreterPage audio lifecycle: start', () => {
     ['hidden', () => setVisibility('hidden')],
     ['pagehide', () => firePageTransition('pagehide', false)],
     ['back', () => fireEvent.click(screen.getByRole('button', { name: 'トップ画面へ戻る' }))],
-  ])('keeps the stream that getUserMedia returns after %s, does not start recording, and reuses it next time (3.11-2)', async (_, interrupt) => {
+  ])('closes the stream that getUserMedia returns after %s, does not start recording, and opens a new one next time (3.11-2)', async (_, interrupt) => {
     const { onBack } = renderPage()
     await tapJa()
     await act(async () => { interrupt() })
     const stream = await resolveGum(0)
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
-    expect(peekLive()).toBe(stream)
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
+    expect(peekLive()).toBeNull()
     expect(recorders.Ctor).not.toHaveBeenCalled()
     expect(jaStop()).not.toBeInTheDocument()
     if (onBack.mock.calls.length > 0) return
     expect(jaTalk()).not.toBeDisabled()
-    // 次の録音は、getUserMedia を呼ばずに、取得した stream で始める
+    // 次の録音は、マイクを開き直して始める
     await tapJa()
-    expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
+    const next = await resolveGum(1)
     expect(jaStop()).toBeInTheDocument()
-    expect(recorders.Ctor).toHaveBeenCalledWith(stream, undefined)
+    expect(recorders.Ctor).toHaveBeenCalledWith(next, undefined)
+    expect(next.tracks[0].stop).not.toHaveBeenCalled()
   })
 
-  it('keeps the stream that getUserMedia returns after unmount, and does not start recording (3.11-2)', async () => {
+  it('closes the stream that getUserMedia returns after unmount, and does not start recording (3.11-2)', async () => {
     const { unmount } = renderPage()
     await tapJa()
     unmount()
     const stream = await act(async () => gum.calls[0].resolve())
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
-    expect(peekLive()).toBe(stream)
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
+    expect(peekLive()).toBeNull()
     expect(recorders.Ctor).not.toHaveBeenCalled()
   })
 
@@ -423,12 +425,12 @@ describe('InterpreterPage audio lifecycle: the recording stops by itself (JJ5)',
 })
 
 describe('InterpreterPage audio lifecycle: interruption', () => {
-  it('does not send, does not stop the tracks, and returns to idle when hidden while recording (3.11-6)', async () => {
+  it('does not send, closes the microphone, and returns to idle when hidden while recording (3.11-6)', async () => {
     renderPage()
     const stream = await startJaRecording()
     act(() => { recorders.instances[0].ondataavailable?.({ data: new Blob([AUDIO_DATA]) }) })
     await act(async () => { setVisibility('hidden') })
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
     expect(recorders.instances[0].stop).toHaveBeenCalledTimes(1)
     expect(jaStop()).not.toBeInTheDocument()
     expect(jaTalk()).not.toBeDisabled()
@@ -471,7 +473,7 @@ describe('InterpreterPage audio lifecycle: interruption', () => {
     unmount()
     expect(recorders.instances[0].stop).toHaveBeenCalledTimes(1)
     expect(recognitions.instances[0].stop).toHaveBeenCalledTimes(1)
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
   })
 
   it('cleans up and shows recording_failed when MediaRecorder reports an error while recording', async () => {
@@ -510,9 +512,10 @@ describe('InterpreterPage audio lifecycle: stale callbacks (3.11-11)', () => {
     await act(async () => { setVisibility('hidden') })
     await act(async () => { setVisibility('visible') })
     const stream2 = await startJaRecording()
-    // 同じマイクを使い回す
-    expect(stream2).toBe(stream1)
-    expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
+    // 裏に回したときに閉じたので、開き直す
+    expect(stream1.tracks[0].stop).toHaveBeenCalledTimes(1)
+    expect(stream2).not.toBe(stream1)
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
     const recorder2 = recorders.instances[1]
 
     await act(async () => {
@@ -523,7 +526,7 @@ describe('InterpreterPage audio lifecycle: stale callbacks (3.11-11)', () => {
     })
     expect(jaStop()).toBeInTheDocument()
     expect(recorder2.stop).not.toHaveBeenCalled()
-    expect(stream1.tracks[0].stop).not.toHaveBeenCalled()
+    expect(stream2.tracks[0].stop).not.toHaveBeenCalled()
     expect(recognition1.start).toHaveBeenCalledTimes(1)
     expect(fetchMock).not.toHaveBeenCalled()
     expect(document.querySelector('.source-card__text')?.textContent).toBe('')
@@ -814,12 +817,12 @@ describe('InterpreterPage audio lifecycle: bfcache (3.11-18)', () => {
     const [recorder1] = recorders.instances
     const [recognition1] = recognitions.instances
     await hideAndShow()
-    expect(stream1.tracks[0].stop).not.toHaveBeenCalled()
+    expect(stream1.tracks[0].stop).toHaveBeenCalledTimes(1)
     expect(jaTalk()).not.toBeDisabled()
 
     const stream2 = await startJaRecording()
-    expect(stream2).toBe(stream1)
-    expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
+    expect(stream2).not.toBe(stream1)
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
     expect(jaStop()).toBeInTheDocument()
     await act(async () => {
       recorder1.ondataavailable?.({ data: new Blob(['old-data']) })

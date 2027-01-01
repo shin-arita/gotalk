@@ -1,9 +1,10 @@
 import { useLayoutEffect, useState } from 'react'
 import * as keptMic from '../audio/keptMic'
+import { isIOS } from '../audio/recognitionSupport'
 import { MAX_RECORDING_SECONDS } from '../audio/wav'
 
-// 通訳の画面の録音のセッション。マイクを閉じない（docs/speech-flow.md）。マイク（stream）は keptMic が
-// ページ全体で1つ持ち、このセッションは track の stop() を呼ばず、track に listener も付けない。
+// 通訳の画面の録音のセッション（docs/speech-flow.md）。マイク（stream）は keptMic がページ全体で1つ持って
+// 開け閉めし、このセッションは track の stop() を呼ばず、track に listener も付けない。
 // MediaRecorder、音声認識、音量の取得（AudioContext と analyser、requestAnimationFrame）は録音ごとに作って片付ける。
 // 画面の状態（InterpreterStatus）は持たない。持つのは、録音の資源とセッションの番号だけで、
 // 「録音が成立した」「録音の最後のデータがそろった」「失敗した」などを callback で画面に知らせる
@@ -205,7 +206,7 @@ function newDiagnostics(id: number): KeptAudioSessionDiagnostics {
   }
 }
 
-// マイクを閉じない録音のセッションを作る。callback は setCallbacks で最新のものに入れ替え、呼ぶたびに最新のものを使う
+// 録音のセッションを作る（マイクは閉じない。閉じるのは keptMic）。callback は setCallbacks で最新のものに入れ替え、呼ぶたびに最新のものを使う
 export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks): AudioSession {
   let latestCallbacks = initialCallbacks
   const callbacks = () => latestCallbacks
@@ -280,7 +281,7 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
   }
 
   // 録音の資源を止めて参照を捨てる（冪等）。AudioContext の close() が終わるまでの Promise を返す。
-  // track の stop() は呼ばず、stream の参照も捨てない（マイクは keptMic が持ち、閉じない）
+  // track の stop() は呼ばず、stream の参照も捨てない（マイクは keptMic が持ち、keptMic が閉じる）
   const release = (s: Session): Promise<void> => {
     s.stopRequested = true
     clearStopTimer(s)
@@ -375,6 +376,10 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
   // 音声認識（録音ごとに作る。onend での始め直しの条件は、下の onend のとおり）
   const startRecognition = (s: Session, speechCode: string) => {
     if (s.stopRequested) return
+    if (isIOS()) {
+      logEvent('recognition_skipped_ios', s.id)
+      return
+    }
     const RecognitionCtor = getSpeechRecognitionCtor()
     if (!RecognitionCtor) {
       logEvent('recognition_unavailable', s.id)
@@ -464,7 +469,7 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
         return
       }
       if (!isActive(id)) {
-        // 待っている間に中断された。取得した stream は keptMic が持つので閉じずに、次の録音で使い回す
+        // 待っている間に中断された。取得した stream は keptMic が扱う（次の録音で使い回すか、閉じる）
         logEvent('stale_get_user_media_kept', id)
         return
       }
@@ -607,7 +612,7 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
   }
 }
 
-// マイクを閉じないセッションを使う hook。返す AudioSession は、画面が外れるまで同じもの
+// 録音のセッションを使う hook。返す AudioSession は、画面が外れるまで同じもの
 export function useKeptAudioSession(callbacks: AudioSessionCallbacks): AudioSession {
   const [session] = useState(() => createKeptAudioSession(callbacks))
   useLayoutEffect(() => {
