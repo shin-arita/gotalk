@@ -248,12 +248,18 @@ func wordAlone(text string, start, end int) bool {
 // guesses Chinese characters.
 func extractLatinFullNames(text, srcID, tgtID string) []propNounEntry {
 	var entries []propNounEntry
-	known := map[string]bool{}
-	for _, n := range latinFullNames(text) {
-		if known[n.surface] {
+	names := latinFullNames(text)
+	times := map[string]int{}
+	for _, n := range names {
+		times[n.surface]++
+	}
+	for _, n := range names {
+		// Every occurrence is replaced, so the text must not have it in a longer name too (Taro
+		// Tanaka-Smith).
+		if times[n.surface] != strings.Count(text, n.surface) {
 			continue
 		}
-		known[n.surface] = true
+		times[n.surface] = -1 // once is enough
 		form := capitalize(n.family) + " " + capitalize(n.given)
 		if tgtID == "ja" {
 			form = n.familyKata + " " + n.givenKata

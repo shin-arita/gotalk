@@ -117,6 +117,7 @@ Frontend の翻訳処理は `frontend/src/pages/InterpreterPage.tsx` に実装�
 
 - 選択言語に `ja` がある場合：保護経路に入るには入力に日本語文字が必要なため、常に `ja` が翻訳元、もう一方が翻訳先になる
 - 選択言語が `en` と `th` で、英語自己紹介パターンで保護経路に入った場合：`en` が翻訳元、`th` が翻訳先になる
+- 選択言語の一方が `en`、もう一方が `ja`、`zh-CN`、`zh-TW`、`ko` のどれかで、英語だとはっきり分かる文に日本人の姓名（Taro Tanaka）があり、保護経路に入った場合：`en` が翻訳元になる（[proper-noun-protection.md](proper-noun-protection.md) の 11）
 
 「日本語文字」は、ひらがな、カタカナ、CJK 統合漢字、CJK Extension A のいずれかです（`hasJapaneseChars`）。選択言語に `zh-CN` か `zh-TW` があるときは、漢字だけでは日本語か中国語か分からないため、かな（ひらがな、カタカナ。`・` は数えない）を含むときだけ「日本語文字を含む」とします（`hasKana`）。かなを含まない文は保護なし経路に進み、OpenAI が言語を判定します。
 
@@ -124,7 +125,7 @@ Frontend の翻訳処理は `frontend/src/pages/InterpreterPage.tsx` に実装�
 
 固有名詞保護を使う場合、Backend は入力テキスト内の保護対象をプレースホルダ化し、OpenAI Responses API に翻訳を依頼します。その後、翻訳結果に対してバックトランスレーションを実行し、表示用の `translatedText` / `backTranslation` と読み上げ用の `ttsText` を作成します。固有名詞が 1 件も抽出されなかった場合、Kagome tokenizer の初期化・抽出に失敗した場合、入力テキストに `__GT_PROPN_` が含まれる場合、プレースホルダ化したテキストがプレースホルダ検証に通らない場合は、保護なし経路に進みます。
 
-保護なし経路では翻訳後に別 prompt でバックトランスレーションを行います。逆翻訳が原文の一部だけ（文字と数字だけで比べて、原文の中にそのまま含まれ、長さが4分の3以下）なら、訳に文の一部が欠けたとみなして、翻訳と逆翻訳を1回だけやり直します（`backend/wholetext.go`。「My name is Shin Arita」が「シン・アリタ」だけになったことがあるためです）。`/api/interpret` の保護なし経路も同じです。保護なし経路の `ttsText` は `translatedText` です。
+保護なし経路では翻訳後に別 prompt でバックトランスレーションを行います。逆翻訳が原文の一部だけ（文字と数字だけで比べて、原文の中にそのまま含まれ、長さが4分の3以下）なら、訳に文の一部が欠けたとみなして、翻訳と逆翻訳を1回だけやり直します（`backend/wholetext.go`。「My name is Shin Arita」が「シン・アリタ」だけになったことがあるためです）。`/api/interpret` の保護なし経路も同じです。保護を使う経路でも、プレースホルダの欠落でやり直していなければ、同じ条件で1回だけやり直します。訳がプレースホルダだけになったときは、逆翻訳の前に訳し直します。保護なし経路の `ttsText` は `translatedText` です。
 
 レスポンスは `sourceLanguage`、`targetLanguage`、`translatedText`、`backTranslation`、`ttsText` を JSON で返します。
 

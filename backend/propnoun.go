@@ -707,6 +707,7 @@ func onlyPlaceholders(text string, entries []propNounEntry) bool {
 // 4. Validate (retry once on failure, or when only the names came back; maxTranslationRetries)
 // 5. Call back-translate
 // 6. Validate (retry once on failure; maxTranslationRetries)
+// 7. When neither was retried and the back-translation shows that a part was left out, do 3 and 5 again
 // So it makes at most maxTranslationCalls OpenAI calls, all with ctx.
 // Returns translatedRaw (with placeholders), backTranslationRaw (with placeholders), entries, error.
 // On success: returns (translatedRaw, backTranslationRaw, entries, nil).
@@ -797,6 +798,7 @@ func runProtectedTranslation(
 	btPrompt := backTranslatePromptFn(translatedRaw)
 	debugLog("バックトランスレーション プロンプト:\n%s", btPrompt)
 	backTranslationRaw, err = callOpenAI(ctx, apiKey, model, btPrompt)
+	backRetried := false
 	if err != nil {
 		return "", "", entries, fmt.Errorf("back-translation failed: %w", err)
 	}
@@ -805,6 +807,7 @@ func runProtectedTranslation(
 		missing := collectMissingPlaceholders(backTranslationRaw, expected)
 		debugLog("プレースホルダ欠落 (バックトランスレーション): %v — 再翻訳します", missing)
 		retryBtPrompt := buildRetryPrompt(btPrompt, missing)
+		backRetried = true
 		backTranslationRaw, err = callOpenAI(ctx, apiKey, model, retryBtPrompt)
 		if err != nil {
 			return "", "", entries, fmt.Errorf("back-translation retry failed: %w", err)
@@ -813,6 +816,25 @@ func runProtectedTranslation(
 		if err = validatePlaceholders(backTranslationRaw, entries, expected); err != nil {
 			debugLog("プレースホルダ欠落 再試行後も失敗 (バックトランスレーション): %v", err)
 			return "", "", entries, fmt.Errorf("proper_noun_protection_failed: back-translation: %w", err)
+		}
+	}
+
+	// Step 3: when a part of the text was left out, do both again with the calls that are left. An answer
+	// with broken placeholders is not used.
+	if retryPrompt == "" && !backRetried && leftPartOut(placeholderText, backTranslationRaw) {
+		log.Printf("WARN: the translation left a part out: text runes=%d back runes=%d; translating again", logRunes(text), logRunes(backTranslationRaw))
+		whole, err := callOpenAI(ctx, apiKey, model, txPrompt+wholeTextRetry)
+		if err != nil {
+			return "", "", entries, fmt.Errorf("translation failed: %w", err)
+		}
+		if validatePlaceholders(whole, entries, expected) == nil {
+			back, err := callOpenAI(ctx, apiKey, model, backTranslatePromptFn(whole))
+			if err != nil {
+				return "", "", entries, fmt.Errorf("back-translation failed: %w", err)
+			}
+			if validatePlaceholders(back, entries, expected) == nil {
+				return whole, back, entries, nil
+			}
 		}
 	}
 

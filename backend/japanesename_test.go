@@ -87,6 +87,7 @@ func TestExtractLatinFullNames(t *testing.T) {
 		{"Take the Hikari Osaka train. The Aoi Matsuri is in May.", "", ""},
 		{"Is Minami Ota far? One Mai Tai, please. I drive a Toyota Suzuki.", "", ""},
 		{"call taro tanaka", "", ""},
+		{"Please call Taro Tanaka and Taro Tanaka-Smith.", "", ""},
 		{"I am taro suzuki", "I am スズキ タロウ", "I am Suzuki Taro"},
 		{"Can I go to Osaka on the same day in May?", "", ""},
 		{"I am so happy to see you here. Do you have a menu in Japanese?", "", ""},
@@ -180,5 +181,27 @@ func TestLatinNameInAnotherLanguage(t *testing.T) {
 	rec := postJSON(translateHandler, "/api/translate", `{"text":"Taro Tanaka","languages":[{"id":"ja"},{"id":"en"}]}`)
 	if !strings.Contains(rec.Body.String(), `"translatedText":"タナカ タロウ"`) {
 		t.Errorf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// A translation that left a part of the text out is made again, also with a placeholder in it.
+func TestProtected_PartLeftOut(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	const text = "My name is Taro Tanaka and I need a taxi to the airport."
+	part := []string{openAITextResponse("私は__GT_PROPN_000__です。"), openAITextResponse("My name is __GT_PROPN_000__.")}
+	for _, tc := range []struct {
+		name, want string
+		replies    []string
+		calls      int
+	}{
+		{"whole the second time", "私は__で、タクシーが要ります。", append(part[:2:2], openAITextResponse("私は__GT_PROPN_000__で、タクシーが要ります。"), openAITextResponse("My name is __GT_PROPN_000__ and I need a taxi.")), 4},
+		{"no name the second time: the first is used", "私は__です。", append(part[:2:2], openAITextResponse("タクシーが要ります。")), 3},
+	} {
+		mock := newRecordingMock(t, tc.replies...)
+		rec := postJSON(translateHandler, "/api/translate", `{"text":"`+text+`","languages":[{"id":"ja"},{"id":"en"}]}`)
+		want := strings.Replace(tc.want, "__", "タナカ タロウ", 1)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"translatedText":"`+want+`"`) || len(mock.inputs) != tc.calls {
+			t.Errorf("%s: status=%d calls=%d body=%s", tc.name, rec.Code, len(mock.inputs), rec.Body.String())
+		}
 	}
 }
