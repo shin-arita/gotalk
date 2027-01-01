@@ -93,3 +93,38 @@ func TestTranslateHandler_NameOrderRuleInThePrompts(t *testing.T) {
 		}
 	}
 }
+
+// A name goes to OpenAI with the rule for katakana only when Japanese is a target language.
+func TestNameFormRule(t *testing.T) {
+	for _, tc := range []struct {
+		src, tgt   string
+		want, pair bool
+	}{
+		{"en", "ja", true, true}, {"th", "ja", true, true}, {"ja", "en", false, true}, {"en", "th", false, false},
+	} {
+		src, _ := lookupLanguage(tc.src)
+		tgt, _ := lookupLanguage(tc.tgt)
+		p := translatePrompt(src, tgt, "x")
+		if strings.Contains(p, nameInJapanese) != tc.want || !strings.Contains(p, properNounRule) {
+			t.Errorf("%s → %s: %s", tc.src, tc.tgt, p)
+		}
+		if p := photoPrompt(src, tgt); strings.Contains(p, nameInJapanese) != tc.pair {
+			t.Errorf("photo, %s and %s: %s", tc.src, tc.tgt, p)
+		}
+	}
+}
+
+func TestTranslateHandler_NameFormRuleInThePrompt(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	mock := newRecordingMock(t, openAITextResponse(`{"sourceLanguage":"en","targetLanguage":"ja","translatedText":"私の名前はマイケル・ジャクソンです。"}`), openAITextResponse("My name is Michael Jackson."))
+	req := httptest.NewRequest(http.MethodPost, "/api/translate", strings.NewReader(`{"text":"My name is Michael Jackson.","languages":[{"id":"en","label":"English"},{"id":"ja","label":"Japanese"}]}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	translateHandler(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "マイケル・ジャクソン") {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(mock.inputs) != 2 || !strings.Contains(mock.inputs[0].Input, nameInJapanese) || strings.Contains(mock.inputs[1].Input, nameInJapanese) {
+		t.Errorf("prompts=%+v", mock.inputs)
+	}
+}

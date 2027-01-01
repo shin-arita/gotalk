@@ -223,14 +223,14 @@ func photoPrompt(lang0, lang1 LangInfo) string {
 			"   - If it is %s (%s), translate it into %s (%s).\n"+
 			"   - If it is %s (%s), translate it into %s (%s).\n"+
 			"   - If it is neither, set sourceLanguage to %q and translate it into %s (%s).\n"+
-			"3. Proper nouns must NOT be semantically translated; keep the original form or write them as they are pronounced. %s\n"+
+			"3. Proper nouns must NOT be semantically translated; keep the original form or write them as they are pronounced.%s %s\n"+
 			"4. Return at most %d lines. If there is no text in the photo, return an empty lines array.\n\n"+
 			"Rules:\n"+
 			"- Use language IDs (not labels) for sourceLanguage and targetLanguage.",
 		lang0.Label, lang0.ID, lang1.Label, lang1.ID,
 		lang1.Label, lang1.ID, lang0.Label, lang0.ID,
 		photoOtherLanguage, lang0.Label, lang0.ID,
-		pairNameOrderRule(lang0.ID, lang1.ID),
+		nameFormRule(lang0, lang1), pairNameOrderRule(lang0.ID, lang1.ID),
 		maxPhotoLines,
 	)
 }
