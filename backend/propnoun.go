@@ -85,96 +85,9 @@ type propNounEntry struct {
 	RomanizedText *string           `json:"romanizedText"`
 	Type          propNounType      `json:"type"`
 	Translations  map[string]string `json:"translations,omitempty"`
-	TargetDisplay string            `json:"targetDisplay,omitempty"`
-}
-
-// romajiKataMap maps romanized syllables (longest-first priority) to katakana.
-var romajiKataMap = map[string]string{
-	// 3-char sequences (try before 2-char to avoid wrong splits)
-	"sha": "シャ", "shi": "シ", "shu": "シュ", "sho": "ショ",
-	"chi": "チ", "cha": "チャ", "chu": "チュ", "cho": "チョ",
-	"tsu": "ツ",
-	"kya": "キャ", "kyu": "キュ", "kyo": "キョ",
-	"nya": "ニャ", "nyu": "ニュ", "nyo": "ニョ",
-	"hya": "ヒャ", "hyu": "ヒュ", "hyo": "ヒョ",
-	"mya": "ミャ", "myu": "ミュ", "myo": "ミョ",
-	"rya": "リャ", "ryu": "リュ", "ryo": "リョ",
-	"gya": "ギャ", "gyu": "ギュ", "gyo": "ギョ",
-	"bya": "ビャ", "byu": "ビュ", "byo": "ビョ",
-	"pya": "ピャ", "pyu": "ピュ", "pyo": "ピョ",
-	// 2-char sequences
-	"ka": "カ", "ki": "キ", "ku": "ク", "ke": "ケ", "ko": "コ",
-	"sa": "サ", "si": "シ", "su": "ス", "se": "セ", "so": "ソ",
-	"ta": "タ", "ti": "チ", "tu": "ツ", "te": "テ", "to": "ト",
-	"na": "ナ", "ni": "ニ", "nu": "ヌ", "ne": "ネ", "no": "ノ",
-	"ha": "ハ", "hi": "ヒ", "hu": "フ", "fu": "フ", "he": "ヘ", "ho": "ホ",
-	"ma": "マ", "mi": "ミ", "mu": "ム", "me": "メ", "mo": "モ",
-	"ya": "ヤ", "yu": "ユ", "yo": "ヨ",
-	"ra": "ラ", "ri": "リ", "ru": "ル", "re": "レ", "ro": "ロ",
-	"wa": "ワ", "wo": "ヲ",
-	"ga": "ガ", "gi": "ギ", "gu": "グ", "ge": "ゲ", "go": "ゴ",
-	"za": "ザ", "zi": "ジ", "zu": "ズ", "ze": "ゼ", "zo": "ゾ",
-	"ji": "ジ",
-	"da": "ダ", "di": "ヂ", "du": "ヅ", "de": "デ", "do": "ド",
-	"ba": "バ", "bi": "ビ", "bu": "ブ", "be": "ベ", "bo": "ボ",
-	"pa": "パ", "pi": "ピ", "pu": "プ", "pe": "ペ", "po": "ポ",
-	"fa": "ファ", "fi": "フィ", "fe": "フェ", "fo": "フォ",
-	"ja": "ジャ", "ju": "ジュ", "jo": "ジョ",
-	"va": "ヴァ", "vi": "ヴィ", "vu": "ヴ", "ve": "ヴェ", "vo": "ヴォ",
-	// vowels
-	"a": "ア", "i": "イ", "u": "ウ", "e": "エ", "o": "オ",
-	// standalone n
-	"n": "ン",
-}
-
-// romajiToKatakana converts a single lowercase romanized name word to katakana.
-// Tries 3-char, 2-char, then 1-char segments in order. Returns ("", false) if any
-// segment cannot be matched.
-func romajiToKatakana(s string) (string, bool) {
-	s = strings.ToLower(s)
-	var sb strings.Builder
-	i := 0
-	for i < len(s) {
-		matched := false
-		for _, l := range []int{3, 2, 1} {
-			if i+l > len(s) {
-				continue
-			}
-			chunk := s[i : i+l]
-			if kata, ok := romajiKataMap[chunk]; ok {
-				sb.WriteString(kata)
-				i += l
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return "", false
-		}
-	}
-	return sb.String(), true
-}
-
-// englishNameToKatakana converts an English name (given-name family-name order) to
-// Japanese katakana display form (family-name given-name order).
-// Returns ("", false) if any word cannot be converted.
-func englishNameToKatakana(name string) (string, bool) {
-	words := strings.Fields(name)
-	if len(words) == 0 {
-		return "", false
-	}
-	for i, j := 0, len(words)-1; i < j; i, j = i+1, j-1 {
-		words[i], words[j] = words[j], words[i]
-	}
-	parts := make([]string, 0, len(words))
-	for _, w := range words {
-		kata, ok := romajiToKatakana(w)
-		if !ok {
-			return "", false
-		}
-		parts = append(parts, kata)
-	}
-	return strings.Join(parts, " "), true
+	// GivenFirst is RomanizedText with the given name first. It is set only for a Japanese full name
+	// whose family name and given name are both known.
+	GivenFirst string `json:"givenFirst,omitempty"`
 }
 
 // kataToRomaji converts a katakana string to ASCII Hepburn romanization.
@@ -461,16 +374,13 @@ func extractAllProperNouns(text string) ([]propNounEntry, error) {
 			continue
 		}
 		known[lower] = true
-		entry := propNounEntry{
+		// Without a romanized form, the name is shown as it was said, in every language.
+		entries = append(entries, propNounEntry{
 			Placeholder:  fmt.Sprintf("__GT_PROPN_%03d__", offset),
 			Surface:      name,
 			Type:         propNounPerson,
 			Translations: map[string]string{"en": name},
-		}
-		if td, ok := englishNameToKatakana(name); ok {
-			entry.TargetDisplay = td
-		}
-		entries = append(entries, entry)
+		})
 		offset++
 	}
 
@@ -491,6 +401,7 @@ func extractProperNouns(text string) ([]propNounEntry, error) {
 		surface  string
 		readings []string // per-token readings for compound
 		ptype    propNounType
+		fullName bool // a family name followed by a given name
 	}
 
 	var raws []rawEntry
@@ -505,6 +416,11 @@ func extractProperNouns(text string) ([]propNounEntry, error) {
 
 		surface := tok.Surface
 		ptype := propNounTypeFromFeatures(features)
+		introduced := isIntroducedFullName(tokens, i)
+		if introduced {
+			ptype = propNounPerson
+		}
+		fullName := false
 
 		// Collect readings for this base token
 		var readings []string
@@ -521,7 +437,8 @@ func extractProperNouns(text string) ([]propNounEntry, error) {
 			nextFeatures := next.Features()
 			isNextPersonName := len(nextFeatures) >= 3 && nextFeatures[0] == "名詞" && nextFeatures[1] == "固有名詞" && nextFeatures[2] == "人名"
 			isNextShortKatakana := isPureKatakana(next.Surface) && len([]rune(next.Surface)) <= 3
-			if isNextPersonName || isNextShortKatakana {
+			if isNextPersonName || isNextShortKatakana || introduced {
+				fullName = introduced || (isNameKind(features, "姓") && (isNameKind(nextFeatures, "名") || !isNextPersonName) && !givenNameMayContinue(tokens, i+2))
 				surface += next.Surface
 				if r, ok := tokenReading(nextFeatures); ok {
 					readings = append(readings, r)
@@ -537,7 +454,7 @@ func extractProperNouns(text string) ([]propNounEntry, error) {
 			continue
 		}
 		surfaceIndex[surface] = len(raws)
-		raws = append(raws, rawEntry{surface: surface, readings: readings, ptype: ptype})
+		raws = append(raws, rawEntry{surface: surface, readings: readings, ptype: ptype, fullName: fullName})
 	}
 
 	// Build entries with placeholders
@@ -545,6 +462,7 @@ func extractProperNouns(text string) ([]propNounEntry, error) {
 	for i, raw := range raws {
 		placeholder := fmt.Sprintf("__GT_PROPN_%03d__", i)
 		var romanizedText *string
+		givenFirst := ""
 		if len(raw.readings) > 0 {
 			// Romanize each reading separately, capitalize each, join with space
 			var parts []string
@@ -560,6 +478,9 @@ func extractProperNouns(text string) ([]propNounEntry, error) {
 			if allOK && len(parts) > 0 {
 				joined := strings.Join(parts, " ")
 				romanizedText = &joined
+				if raw.fullName && len(parts) == 2 {
+					givenFirst = parts[1] + " " + parts[0]
+				}
 			}
 		}
 		translations := map[string]string{"ja": raw.surface}
@@ -567,6 +488,7 @@ func extractProperNouns(text string) ([]propNounEntry, error) {
 			Placeholder:   placeholder,
 			Surface:       raw.surface,
 			RomanizedText: romanizedText,
+			GivenFirst:    givenFirst,
 			Type:          raw.ptype,
 			Translations:  translations,
 		}
@@ -651,35 +573,36 @@ func validatePlaceholders(output string, entries []propNounEntry, expected map[s
 	return nil
 }
 
+// romanizedFor returns the romanized form in the name order of langID, or the surface without one.
+func (e propNounEntry) romanizedFor(langID string) string {
+	switch {
+	case e.GivenFirst != "" && givenNameFirst[langID]:
+		return e.GivenFirst
+	case e.RomanizedText != nil:
+		return *e.RomanizedText
+	default:
+		return e.Surface
+	}
+}
+
 // restoreForLang replaces placeholders with the most appropriate form for langID.
-// Priority: Translations[langID] → TargetDisplay → RomanizedText → Surface.
+// Priority: Translations[langID] → romanized form in the name order of langID → Surface.
 func restoreForLang(text string, entries []propNounEntry, langID string) string {
 	for _, e := range entries {
-		var form string
-		if t, ok := e.Translations[langID]; ok {
-			form = t
-		} else if e.TargetDisplay != "" {
-			form = e.TargetDisplay
-		} else if e.RomanizedText != nil {
-			form = *e.RomanizedText
-		} else {
-			form = e.Surface
+		form, ok := e.Translations[langID]
+		if !ok {
+			form = e.romanizedFor(langID)
 		}
 		text = strings.ReplaceAll(text, e.Placeholder, form)
 	}
 	return text
 }
 
-// restoreWithRomanized replaces placeholders in text with romanizedText (or surface if null).
-func restoreWithRomanized(text string, entries []propNounEntry) string {
+// restoreWithRomanized replaces placeholders in text with the romanized form in the name order of
+// langID (or the surface without one).
+func restoreWithRomanized(text string, entries []propNounEntry, langID string) string {
 	for _, e := range entries {
-		var restore string
-		if e.RomanizedText != nil {
-			restore = *e.RomanizedText
-		} else {
-			restore = e.Surface
-		}
-		text = strings.ReplaceAll(text, e.Placeholder, restore)
+		text = strings.ReplaceAll(text, e.Placeholder, e.romanizedFor(langID))
 	}
 	return text
 }
@@ -798,7 +721,7 @@ func runProtectedTranslation(
 		if e.RomanizedText != nil {
 			rom = *e.RomanizedText
 		}
-		debugLog("保護マップ: %s → %q [romanized: %s] [targetDisplay: %q]", e.Placeholder, e.Surface, rom, e.TargetDisplay)
+		debugLog("保護マップ: %s → %q [romanized: %s] [givenFirst: %q]", e.Placeholder, e.Surface, rom, e.GivenFirst)
 	}
 
 	// Step 1: translate

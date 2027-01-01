@@ -53,6 +53,7 @@ flowchart LR
 | Backend | `backend/ratelimit.go` | 回数の制限（全体の流量、同時の処理数、1日と1か月の枠、IP ごとの制限） |
 | Backend | `backend/photo.go` | `/api/photo` の handler、画像と Structured Outputs の OpenAI 呼び出し（`callOpenAIVision`）、応答の確かめ |
 | Backend | `backend/propnoun.go` | 固有名詞抽出、プレースホルダ保護、復元、検証、リトライ |
+| Backend | `backend/nameorder.go` | 姓と名の順番の決まり（[proper-noun-protection.md](proper-noun-protection.md) の 11 章） |
 | Runtime | `docker-compose.yml` | frontend / backend / frontend-dev / backend-dev の Compose 定義 |
 | Runtime | `docker-compose.staging.yml` | ステージングだけで使う override（`frontend`、`backend` の `mem_limit` と、合言葉の設定） |
 | CI/CD | `.github/workflows/*.yml` | CI、CD、Codex review ラベル運用 |

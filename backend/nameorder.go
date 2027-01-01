@@ -1,0 +1,107 @@
+package main
+
+import "github.com/ikawaha/kagome/v2/tokenizer"
+
+// The order of a person's name (docs/proper-noun-protection.md 11). A Japanese full name, said family
+// name first, follows the order of the target language. Every other name keeps the order it was said
+// in, and so does a Japanese name whose family name cannot be told from its given name.
+
+// givenNameFirst has the supported languages that put the given name first.
+var givenNameFirst = map[string]bool{"en": true, "th": true}
+
+const (
+	nameOrderKeep = "Keep the parts of a person's name in the same order as in the input. Do NOT swap the family name and the given name."
+	nameOrderSwap = "A Japanese person's full name is said family name first. Write it given name first (example: 田中太郎 → Taro Tanaka). " +
+		"If you cannot tell which part is the family name, or the name is not a Japanese one, keep the order of the input."
+	nameOrderBack = "Write a Japanese person's full name family name first (example: Taro Tanaka → 田中太郎). Keep the order of any other name."
+)
+
+// nameOrderRule is the rule for translating from srcID into tgtID.
+func nameOrderRule(srcID, tgtID string) string {
+	if srcID == "ja" && givenNameFirst[tgtID] {
+		return nameOrderSwap
+	}
+	return nameOrderKeep
+}
+
+// backNameOrderRule is the rule for translating the result of srcID → tgtID back into srcID.
+func backNameOrderRule(srcID, tgtID string) string {
+	if srcID == "ja" && givenNameFirst[tgtID] {
+		return nameOrderBack
+	}
+	return nameOrderKeep
+}
+
+// pairNameOrderRule is the rule when OpenAI determines which of the two languages is the source.
+func pairNameOrderRule(a, b string) string {
+	if nameOrderRule(a, b) == nameOrderSwap || nameOrderRule(b, a) == nameOrderSwap {
+		return "When the source language is ja: " + nameOrderSwap + " When it is another language: " + nameOrderKeep
+	}
+	return nameOrderKeep
+}
+
+// jaPronouns are the words for the speaker, as in 私の名前は.
+var jaPronouns = map[string]bool{
+	"私": true, "わたし": true, "わたくし": true, "あたし": true, "僕": true, "ぼく": true, "俺": true, "おれ": true, "自分": true,
+}
+
+// isNameKind reports whether the token is a person's name of the kind 姓 or 名.
+func isNameKind(features []string, kind string) bool {
+	return len(features) >= 4 && isProperNounFeatures(features) && features[2] == "人名" && features[3] == kind
+}
+
+// givenNameMayContinue reports whether the word after the given name may be the rest of it: one
+// character that the dictionary reads as a noun of its own (佐藤陽葵: 陽 is a name and 葵 a noun).
+func givenNameMayContinue(tokens []tokenizer.Token, next int) bool {
+	if next >= len(tokens) {
+		return false
+	}
+	f := tokens[next].Features()
+	return len([]rune(tokens[next].Surface)) == 1 && len(f) >= 2 && f[0] == "名詞" && f[1] != "接尾"
+}
+
+// isIntroducedFullName reports whether tokens i and i+1 are the family name and the given name of a
+// speaker who introduces themself, when the dictionary does not know the given name (有田新: 有田 is a
+// place and 新 a suffix there). The words around the name must leave no other reading, so that
+// 福岡大学 or 博多駅 is never taken for a name.
+func isIntroducedFullName(tokens []tokenizer.Token, i int) bool {
+	surface := func(j int) string {
+		if j < 0 || j >= len(tokens) {
+			return ""
+		}
+		return tokens[j].Surface
+	}
+	if i+1 >= len(tokens) {
+		return false
+	}
+	family, given := tokens[i].Features(), tokens[i+1].Features()
+	isFamily := isNameKind(family, "姓")
+	if !isFamily && propNounTypeFromFeatures(family) != propNounPlace {
+		return false
+	}
+	// さん and 様 are 接尾・人名, 市 and 県 are 接尾・地域
+	if len(given) < 3 || given[0] != "名詞" || (given[1] == "接尾" && given[2] != "一般") || given[1] == "数" {
+		return false
+	}
+	if _, ok := tokenReading(given); !ok {
+		return false
+	}
+
+	j := i - 1 // the word before the name, without a pause
+	if surface(j) == "、" || surface(j) == " " || surface(j) == "　" {
+		j--
+	}
+	topic := surface(j) == "は"
+	myName := topic && surface(j-1) == "名前" && surface(j-2) == "の" && jaPronouns[surface(j-3)]
+	nameOnly := topic && surface(j-1) == "名前" && j == 1
+	self := topic && jaPronouns[surface(j-1)]
+
+	switch surface(i + 2) {
+	case "です", "。", "、", " ", "　", "":
+		return myName || (nameOnly && isFamily)
+	case "と":
+		called := surface(i+3) == "申し" || surface(i+3) == "もうし" || surface(i+3) == "いい" || surface(i+3) == "言い"
+		return called && (myName || self)
+	}
+	return false
+}
