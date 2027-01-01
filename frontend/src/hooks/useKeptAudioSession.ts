@@ -469,7 +469,7 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
         return
       }
       if (!isActive(id)) {
-        // 待っている間に中断された。取得した stream は keptMic が扱う（次の録音で使い回すか、閉じる）
+        // 待っている間に中断された。取得した stream は keptMic が扱う（次の録音が待っていれば使い、なければ閉じる）
         logEvent('stale_get_user_media_kept', id)
         return
       }

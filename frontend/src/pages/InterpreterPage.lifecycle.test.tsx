@@ -100,7 +100,7 @@ async function tapJa() {
   await act(async () => { fireEvent.click(jaTalk()) })
 }
 
-// 終わらせた getUserMedia の数と、最後に返した stream（マイクを使い回すときは、getUserMedia を呼ばずにこの stream を使う）
+// 終わらせた getUserMedia の数と、最後に返した stream（待っている getUserMedia がないときに使う）
 let resolvedGum = 0
 let lastStream: FakeStream | undefined
 
@@ -113,7 +113,7 @@ async function resolveGum(index: number, stream?: FakeStream): Promise<FakeStrea
 }
 
 // 日本語の国旗をタップし、まだ終わらせていない getUserMedia があれば終わらせて recording にする。
-// マイクを使い回すとき（getUserMedia を呼ばないとき）は、持っている stream を返す
+// 待っている getUserMedia がなければ、最後に返した stream を返す
 async function startJaRecording(): Promise<FakeStream> {
   await tapJa()
   if (gum.calls.length > resolvedGum) return resolveGum(resolvedGum)
@@ -210,11 +210,11 @@ describe('InterpreterPage audio lifecycle: start', () => {
     expect(recorders.Ctor).not.toHaveBeenCalled()
   })
 
-  it('does not stop the tracks, shows the message in the two languages, and returns to idle when MediaRecorder cannot be created (3.11-3)', async () => {
+  it('closes the microphone, shows the message in the two languages, and returns to idle when MediaRecorder cannot be created (3.11-3)', async () => {
     setupMediaRecorder({ throwOnCreate: true })
     renderPage()
     const stream = await startJaRecording()
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
     expect(alertText()).toBe(jaEn('recording_start_failed'))
     expect(jaTalk()).not.toBeDisabled()
   })
@@ -223,12 +223,11 @@ describe('InterpreterPage audio lifecycle: start', () => {
     renderPage()
     await tapJa()
     const stream = await resolveGum(0, makeFakeStream([{ readyState: 'ended' }]))
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
     expect(recorders.Ctor).not.toHaveBeenCalled()
     expect(alertText()).toBe(jaEn('recording_start_failed'))
-    // ended の track があるので、次の録音の開始で古い track を止めてから取り直す
+    // 閉じているので、次の録音の開始で取り直す
     const stream2 = await startJaRecording()
-    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
     expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
     expect(stream2).not.toBe(stream)
     expect(jaStop()).toBeInTheDocument()
@@ -257,7 +256,7 @@ describe('InterpreterPage audio lifecycle: start', () => {
 })
 
 describe('InterpreterPage audio lifecycle: user stop', () => {
-  it('sends after the last ondataavailable, and does not stop the tracks (3.11-5)', async () => {
+  it('sends after the last ondataavailable, and only then closes the microphone (3.11-5)', async () => {
     renderPage()
     const stream = await startJaRecording()
     act(() => { recorders.instances[0].ondataavailable?.({ data: new Blob([AUDIO_DATA]) }) })
@@ -271,7 +270,7 @@ describe('InterpreterPage audio lifecycle: user stop', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const audio = (fetchCalls[0].options.body as FormData).get('audio') as Blob
     expect(audio.size).toBe(wavSize(MIN_INTERPRET_AUDIO_BYTES + 3))
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
     expect(isProcessing()).toBe(true)
   })
 
@@ -352,17 +351,17 @@ describe('InterpreterPage audio lifecycle: user stop edge cases (JJ1)', () => {
     await finishRecorder(0)
     expect(fetchCalls.map(c => c.url)).toEqual(['/api/interpret'])
     expect(((fetchCalls[0].options.body as FormData).get('audio') as Blob).size).toBe(wavSize(MIN_INTERPRET_AUDIO_BYTES))
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
   })
 
-  it('does not send, does not stop the tracks, shows recording_failed, and returns to idle when stop() throws', async () => {
+  it('does not send, closes the microphone, shows recording_failed, and returns to idle when stop() throws', async () => {
     renderPage()
     const stream = await startJaRecording()
     act(() => { recorders.instances[0].ondataavailable?.({ data: new Blob(['part']) }) })
     recorders.instances[0].stop.mockImplementation(() => { throw new DOMException('x', 'InvalidStateError') })
     await tapStop()
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
     expect(alertText()).toBe(jaEn('recording_failed'))
     expect(jaTalk()).not.toBeDisabled()
     await finishRecorder(0)
@@ -375,14 +374,14 @@ describe('InterpreterPage audio lifecycle: onstop watchdog (JJ2)', () => {
     vi.useRealTimers()
   })
 
-  it('does not stop the tracks, shows recording_failed, and returns to idle when onstop does not arrive within RECORDER_STOP_TIMEOUT_MS', async () => {
+  it('closes the microphone, shows recording_failed, and returns to idle when onstop does not arrive within RECORDER_STOP_TIMEOUT_MS', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     renderPage()
     const stream = await startJaRecording()
     await tapStop()
     expect(jaTalk()).toBeDisabled()
     await act(async () => { vi.advanceTimersByTime(RECORDER_STOP_TIMEOUT_MS) })
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
     expect(alertText()).toBe(jaEn('recording_failed'))
     expect(jaTalk()).not.toBeDisabled()
     await finishRecorder(0)
@@ -403,11 +402,10 @@ describe('InterpreterPage audio lifecycle: the recording stops by itself (JJ5)',
     expect(alertText()).toBe(jaEn('recording_failed'))
     expect(jaStop()).not.toBeInTheDocument()
     expect(jaTalk()).not.toBeDisabled()
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
-    expect(fetchMock).not.toHaveBeenCalled()
-    // 次の録音の開始で、ended の track を止めてから取り直す
-    const stream2 = await startJaRecording()
     expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
+    expect(fetchMock).not.toHaveBeenCalled()
+    // 次の録音の開始で取り直す
+    const stream2 = await startJaRecording()
     expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
     expect(stream2.tracks[0].stop).not.toHaveBeenCalled()
     expect(jaStop()).toBeInTheDocument()
@@ -480,7 +478,7 @@ describe('InterpreterPage audio lifecycle: interruption', () => {
     renderPage()
     const stream = await startJaRecording()
     await act(async () => { recorders.instances[0].onerror?.({}) })
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
     expect(alertText()).toBe(jaEn('recording_failed'))
     expect(jaTalk()).not.toBeDisabled()
     await finishRecorder(0)

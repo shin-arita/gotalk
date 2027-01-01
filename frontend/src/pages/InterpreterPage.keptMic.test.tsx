@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react'
 import InterpreterPage from './InterpreterPage'
 import { MIN_INTERPRET_AUDIO_BYTES } from '../api'
-import { KEPT_MIC_IDLE_MS, peekLive, resetKeptMicForTest } from '../audio/keptMic'
+import { peekLive, resetKeptMicForTest } from '../audio/keptMic'
 import { LANGUAGES } from '../languages'
 import { getLocalizedMessage } from '../messages'
 import type { MessageKey } from '../messages'
@@ -12,7 +12,7 @@ import {
 } from '../test/audioMocks'
 import type { FakeAudioContext, FakeStream } from '../test/audioMocks'
 
-// マイクを開いたまま使い回すこと、読み上げを AudioContext で鳴らすこと、マイクの音が来ないときの検出
+// 録音のたびにマイクを開いて閉じること、読み上げを AudioContext で鳴らすこと、マイクの音が来ないときの検出
 // （docs/speech-flow.md）
 
 const [ja, en] = LANGUAGES
@@ -139,15 +139,15 @@ async function copyJson(): Promise<{ kind: string; diagnostics: { sessions: { ge
 const eventTypes = async () => (await copyJson()).diagnostics.events.map(e => e.type)
 
 describe('InterpreterPage kept microphone', () => {
-  it('calls getUserMedia only once for 10 recordings, with readings after the 3rd and the 7th', async () => {
+  it('opens and closes the microphone once for each of 10 recordings, with readings after the 3rd and the 7th', async () => {
     renderPage()
     for (let i = 1; i <= 10; i++) {
       await recordAndTranslate()
       if (i === 3 || i === 7) await speakToEnd()
     }
-    expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
-    expect(streams).toHaveLength(1)
-    expect(streams[0].tracks[0].stop).not.toHaveBeenCalled()
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(10)
+    expect(streams).toHaveLength(10)
+    streams.forEach(s => expect(s.tracks[0].stop).toHaveBeenCalledTimes(1))
     expect(recorders.instances).toHaveLength(10)
     expect(interpretCalls()).toHaveLength(10)
     // 3回目と7回目の翻訳は同じ文字なので、7回目の後の読み上げは取っておいた音声を使う（/api/tts は1回、鳴らすのは2回）
@@ -156,14 +156,15 @@ describe('InterpreterPage kept microphone', () => {
     expect(AudioCtor).not.toHaveBeenCalled()
   })
 
-  it('starts MediaRecorder in the tap itself when the microphone is reused', async () => {
+  it('opens the microphone again in the tap itself, and records when it is ready', async () => {
     renderPage()
     await recordAndTranslate()
     // act の外で、タップの同期の処理だけを進める
     fireEvent.click(jaTalk())
-    expect(recorders.instances).toHaveLength(2)
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
+    expect(recorders.instances).toHaveLength(1)
+    await act(async () => { await gum.calls[1].resolve() })
     expect(recorders.instances[1].start).toHaveBeenCalledTimes(1)
-    await flush()
     expect(jaStop()).toBeInTheDocument()
   })
 
@@ -176,15 +177,15 @@ describe('InterpreterPage kept microphone', () => {
     await startRecording()
     await stopRecording()
     await waitFor(() => expect(speakButton()).not.toBeDisabled())
-    expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
     const json = await copyJson()
     expect(json.kind).toBe('audioSession')
     expect(json.diagnostics.experiment).toBeUndefined()
-    expect(json.diagnostics.sessions.map(s => [s.getUserMedia.acquired, s.getUserMedia.reused])).toEqual([[true, false], [false, true]])
+    expect(json.diagnostics.sessions.map(s => [s.getUserMedia.acquired, s.getUserMedia.reused])).toEqual([[true, false], [true, false]])
     const types = json.diagnostics.events.map(e => e.type)
     expect(types).toContain('status:recording')
     expect(types).toContain('get_user_media_start')
-    expect(types).toContain('microphone_reused')
+    expect(types).not.toContain('microphone_reused')
     expect(types).toContain('recording_stopped')
     expect(JSON.stringify(json)).not.toContain('聞かれたくない本文')
   })
@@ -193,13 +194,12 @@ describe('InterpreterPage kept microphone', () => {
     vi.mocked(Date.now).mockImplementation(() => 7000)
     renderPage(true)
     await recordAndTranslate()
-    await recordAndTranslate()
     expect((await copyJson()).diagnostics.keptMic).toEqual({ getUserMediaCalls: 1, endedEvents: [] })
-    act(() => { endTrack(streams[0].tracks[0]) })
-    expect((await copyJson()).diagnostics.keptMic).toEqual({ getUserMediaCalls: 1, endedEvents: [{ at: 7000, track: 0 }] })
-    // ended の後の録音で取り直すと、回数が増える
-    await recordAndTranslate()
-    expect((await copyJson()).diagnostics.keptMic?.getUserMediaCalls).toBe(2)
+    // 次の録音で開き直すと、回数が増える。録音の途中で終わった track は endedEvents に残る
+    await startRecording()
+    act(() => { endTrack(streams[1].tracks[0]) })
+    await stopRecording()
+    expect((await copyJson()).diagnostics.keptMic).toEqual({ getUserMediaCalls: 2, endedEvents: [{ at: 7000, track: 0 }] })
   })
 })
 
@@ -371,8 +371,8 @@ describe('InterpreterPage TTS with AudioContext', () => {
     await speak()
     expect(vi.getTimerCount()).toBe(1)
     act(() => { lastSource().onended?.() })
-    // 見張りのタイマーが解除されている（残る1つは、マイクを閉じるまでの時間のタイマー）
-    expect(vi.getTimerCount()).toBe(1)
+    // 見張りのタイマーが解除されている
+    expect(vi.getTimerCount()).toBe(0)
     expect(speakButton()).not.toBeDisabled()
     // 次の読み上げを始めた後に、前の読み上げの見張りの時間を過ぎても、何も変わらない
     await speak()
@@ -461,7 +461,7 @@ describe('InterpreterPage no audio detection', () => {
     expect(alertText()).toBe(jaEn('microphone_no_audio'))
   })
 
-  it('records again after microphone_no_audio, with the same microphone', async () => {
+  it('records again after microphone_no_audio, with the microphone opened again', async () => {
     renderPage()
     await startRecording()
     await stopRecording('', 5000)
@@ -469,55 +469,52 @@ describe('InterpreterPage no audio detection', () => {
     await startRecording()
     await stopRecording()
     expect(interpretCalls()).toHaveLength(1)
-    expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
   })
 })
 
 // 使っていないマイクを閉じること（docs/speech-flow.md の「マイクの持ち方」）
 describe('InterpreterPage closes the microphone', () => {
-  const advance = (ms: number) => act(async () => { vi.advanceTimersByTime(ms) })
   const trackStop = (i: number) => streams[i].tracks[0].stop
 
-  it('after KEPT_MIC_IDLE_MS without use, and opens it again for the next recording', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+  it('at the end of the recording, before the translation comes back, and opens it again for the next recording', async () => {
+    let answer: (res: Response) => void = () => {}
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { answer = resolve }))
     renderPage()
-    await recordAndTranslate()
-    await advance(KEPT_MIC_IDLE_MS - 1000)
-    expect(trackStop(0)).not.toHaveBeenCalled()
-    await advance(1000)
+    await startRecording()
+    await stopRecording()
+    expect(document.querySelector('.translation-card__text--processing')).not.toBeNull()
     expect(trackStop(0)).toHaveBeenCalledTimes(1)
+    await act(async () => { answer(interpretResponse()) })
+    await waitFor(() => expect(speakButton()).not.toBeDisabled())
     await recordAndTranslate()
     expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
-    expect(trackStop(1)).not.toHaveBeenCalled()
+    expect(trackStop(1)).toHaveBeenCalledTimes(1)
     expect(interpretCalls()).toHaveLength(2)
   })
 
-  it('not while recording, and counts again from the end of the recording', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+  it('not while recording, and only after the recorder has handed over the last data', async () => {
     renderPage()
-    await recordAndTranslate()
-    await advance(KEPT_MIC_IDLE_MS - 1000)
     await startRecording()
-    await advance(KEPT_MIC_IDLE_MS + 1000)
     expect(trackStop(0)).not.toHaveBeenCalled()
-    await stopRecording()
-    await advance(KEPT_MIC_IDLE_MS - 1000)
+    const recorder = recorders.instances.at(-1)!
+    await act(async () => { fireEvent.click(jaStop()!) })
+    // stopping：最後のデータを待っている間は閉じない
     expect(trackStop(0)).not.toHaveBeenCalled()
-    await advance(1000)
+    await act(async () => {
+      recorder.ondataavailable?.({ data: new Blob([AUDIO_DATA]) })
+      recorder.onstop?.()
+    })
     expect(trackStop(0)).toHaveBeenCalledTimes(1)
   })
 
-  it('not while reading aloud, and counts again from the end of the reading', async () => {
-    audioContexts = setupAudioContext({ bufferDuration: 60 }).instances
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+  it('before the reading, which does not open it', async () => {
     renderPage()
     await recordAndTranslate()
-    await speak()
-    await advance(KEPT_MIC_IDLE_MS + 1000)
-    expect(trackStop(0)).not.toHaveBeenCalled()
-    act(() => { lastSource().onended?.() })
-    await advance(KEPT_MIC_IDLE_MS)
     expect(trackStop(0)).toHaveBeenCalledTimes(1)
+    await speakToEnd()
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
+    expect(peekLive()).toBeNull()
   })
 
   it('at once when hidden without a recording, and closes the level meter before the track when hidden while recording', async () => {
@@ -541,7 +538,7 @@ describe('InterpreterPage closes the microphone', () => {
 describe('InterpreterPage closes the microphone for typing', () => {
   const openEditor = async () => { await act(async () => { fireEvent.click(screen.getByRole('button', { name: '編集' })) }) }
 
-  it('closes at once when typing starts, and opens it again for the next recording', async () => {
+  it('is closed when typing starts, and opens again for the next recording', async () => {
     renderPage()
     await recordAndTranslate()
     await openEditor()
@@ -585,20 +582,18 @@ describe('InterpreterPage closes the microphone for typing', () => {
 
     await recordAndTranslate()
     expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
-    expect(streams[1].tracks[0].stop).not.toHaveBeenCalled()
+    expect(streams[1].tracks[0].stop).toHaveBeenCalledTimes(1)
     expect(interpretCalls()).toHaveLength(2)
   })
 
-  it('does not close while reading aloud, and closes after the reading when typing started during it', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+  it('stays closed when typing starts while reading aloud', async () => {
     renderPage()
     await recordAndTranslate()
     await speak()
     await openEditor()
-    expect(streams[0].tracks[0].stop).not.toHaveBeenCalled()
-    act(() => { lastSource().onended?.() })
-    await act(async () => { vi.advanceTimersByTime(KEPT_MIC_IDLE_MS) })
     expect(streams[0].tracks[0].stop).toHaveBeenCalledTimes(1)
+    expect(peekLive()).toBeNull()
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
   })
 })
 

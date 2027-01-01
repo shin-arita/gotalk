@@ -272,8 +272,10 @@ describe('InterpreterPage recording overlay: starting (5.7-4, 5.7-5)', () => {
     expect(session().hasActiveSession()).toBe(false)
     expect(overlay()).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
-    // 待っていた getUserMedia が遅れて終わっても、録音にならない（取得した stream は次の録音で使い回す）
-    await act(async () => { await gum.calls[0].resolve() })
+    // 待っていた getUserMedia が遅れて終わっても、録音にならない（取得した stream はすぐ閉じる）
+    let late: Awaited<ReturnType<(typeof gum.calls)[number]['resolve']>> | undefined
+    await act(async () => { late = await gum.calls[0].resolve() })
+    expect(late!.tracks[0].stop).toHaveBeenCalledTimes(1)
     expect(isRecording()).toBe(false)
     expect(overlay()).toBeNull()
     expect(recorders.instances).toHaveLength(0)
@@ -327,7 +329,7 @@ describe('InterpreterPage recording overlay: click shield (5.7-6)', () => {
     // 400ms の後は、通常どおり始められる
     await advance(400)
     expect(shield()).toBeNull()
-    await tap(flagButton(ja))
+    await startRecording()
     expect(recorders.instances).toHaveLength(2)
     expect(overlay()).not.toBeNull()
   })
@@ -383,8 +385,8 @@ describe('InterpreterPage recording overlay: click shield (5.7-6)', () => {
     // 音量の取得の requestAnimationFrame などが終わるまで進める（盾はまだ出ている）
     await advance(399)
     expect(shield()).not.toBeNull()
-    // 盾と、マイクを閉じるまでの時間のタイマー
-    expect(vi.getTimerCount()).toBe(2)
+    // 盾のタイマー
+    expect(vi.getTimerCount()).toBe(1)
     unmount()
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -486,8 +488,8 @@ describe('InterpreterPage recording overlay: bars (5.7-9)', () => {
     await tap(overlay()!)
     await finishRecorder()
     await advance(400)
-    // 棒グラフのタイマーも盾のタイマーも残らない（残る1つは、マイクを閉じるまでの時間のタイマー）
-    expect(vi.getTimerCount()).toBe(1)
+    // 棒グラフのタイマーも盾のタイマーも残らない
+    expect(vi.getTimerCount()).toBe(0)
     // 次の録音は止まっている状態から始まる
     await startRecording()
     expect(isFlowing()).toBe(false)
@@ -528,8 +530,7 @@ describe('InterpreterPage recording overlay: bars (5.7-9)', () => {
     await startFlowing()
     await act(async () => { recorders.instances.at(-1)!.onerror?.({}) })
     await advance(400)
-    // 残る1つは、マイクを閉じるまでの時間のタイマー
-    expect(vi.getTimerCount()).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
     // 新しい録音（前の録音の文字が残っていても、止まっている状態から始まる）
     await startRecording()
     expect(isFlowing()).toBe(false)
@@ -548,8 +549,7 @@ describe('InterpreterPage recording overlay: bars (5.7-9)', () => {
     await tap(flagButton(ja))
     await act(async () => { fireEvent.click(overlayButton()!) })
     await advance(400)
-    // 残る1つは、マイクを閉じるまでの時間のタイマー
-    expect(vi.getTimerCount()).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
     expect(bars()).toBeNull()
   })
 

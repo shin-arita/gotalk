@@ -1,15 +1,11 @@
 // ページ全体で1つのマイク（stream）を持つ（docs/speech-flow.md の「マイクの持ち方」）。
-// 会話が続いている間は開いたまま使い回し、KEPT_MIC_IDLE_MS の間使わなければ閉じる（scheduleClose()）。
-// 裏に回したとき、ページや通訳の画面を離れるときは、すぐ閉じる（close()）。いつ呼ぶかは通訳の画面が決める。
+// 録音のたびに開き、録音が終わったらすぐ閉じる（close()）。裏に回したとき、ページや通訳の画面を離れるときも閉じる。
+// いつ呼ぶかは通訳の画面が決める。
 // この stream の track の stop() を呼ぶのは、このファイルの中だけ。アプリのどこからも、このファイルの外で
 // stop() を呼ばず、enabled も変えず、listener も付けない
 
 // 診断に残す、track の ended の記録の数
 const MAX_ENDED_EVENTS = 20
-
-// 録音も読み上げもしていない時間がこれだけ続いたら、マイクを閉じる（ミリ秒）。短すぎると、会話の途中で相手の返事を
-// 待つ間に閉じて、次の録音のたびに開き直しの待ちとマイクのお知らせが出る
-export const KEPT_MIC_IDLE_MS = 30_000
 
 export interface KeptMicEndedEvent {
   at: number
@@ -21,7 +17,6 @@ let held: MediaStream | null = null
 let pending: Promise<MediaStream> | null = null
 // getUserMedia を待っている間に close() が呼ばれたか。届いた stream をすぐ閉じる
 let closeOnArrival = false
-let idleTimer: ReturnType<typeof setTimeout> | null = null
 let getUserMediaCallCount = 0
 let endedEventList: KeptMicEndedEvent[] = []
 // ended の listener を付けた track（同じ track に2回付けない）
@@ -93,27 +88,12 @@ export function acquire(): Promise<MediaStream> {
   return request
 }
 
-// 閉じるまでの時間を数えるのをやめる（録音や読み上げを始めるとき）
-export function cancelScheduledClose(): void {
-  if (idleTimer === null) return
-  clearTimeout(idleTimer)
-  idleTimer = null
-}
-
 // マイクをすぐ閉じる（冪等）。getUserMedia を待っている間なら、届いた stream を閉じる。次の録音は acquire() で開き直す
 export function close(): void {
-  cancelScheduledClose()
   if (pending) closeOnArrival = true
   const stream = held
   held = null
   stream?.getTracks().forEach(t => t.stop())
-}
-
-// KEPT_MIC_IDLE_MS の後に閉じる。呼び直すと、そこから数え直す
-export function scheduleClose(): void {
-  cancelScheduledClose()
-  if (!held && !pending) return
-  idleTimer = setTimeout(close, KEPT_MIC_IDLE_MS)
 }
 
 // getUserMedia を呼んだ回数（診断とテストのため）
@@ -128,7 +108,6 @@ export function endedEvents(): KeptMicEndedEvent[] {
 
 // テストのためだけ。持っている stream、待っている Promise、回数、記録を空にする（track は止めない）。本番のコードからは呼ばない
 export function resetKeptMicForTest(): void {
-  cancelScheduledClose()
   closeOnArrival = false
   held = null
   pending = null

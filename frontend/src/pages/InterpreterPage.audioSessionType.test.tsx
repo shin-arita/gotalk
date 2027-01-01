@@ -235,25 +235,25 @@ describe('InterpreterPage audio session type: browsers without it or with a fail
 })
 
 describe('InterpreterPage audio session type: the microphone is not changed (GOTALK-17)', () => {
-  it('keeps the same microphone across reading and recording: one getUserMedia, no track stop(), enabled unchanged', async () => {
+  it('opens and closes the microphone for each recording across readings, with enabled unchanged', async () => {
     setupAudioSessionType()
-    const stream = makeFakeStream()
+    const streams = [makeFakeStream(), makeFakeStream()]
     renderPage()
     // 話さずに入力して読み上げ、その後に初めて話す（GOTALK-17 の順番）
     await typeAndTranslate('駅はどこですか')
     await speakToEnd()
-    await recordAndTranslate(stream)
+    await recordAndTranslate(streams[0])
     await speakToEnd()
-    await recordAndTranslate(stream)
+    await recordAndTranslate(streams[1])
     await speakToEnd()
 
-    expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
-    expect(getUserMediaCalls()).toBe(1)
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
+    expect(getUserMediaCalls()).toBe(2)
     expect(recorders.instances).toHaveLength(2)
-    stream.tracks.forEach(track => {
-      expect(track.stop).not.toHaveBeenCalled()
+    streams.flatMap(s => s.tracks).forEach(track => {
+      expect(track.stop).toHaveBeenCalledTimes(1)
       expect(track.enabled).toBe(true)
     })
-    expect(eventTypes().filter(t => t === 'microphone_reused')).toHaveLength(1)
+    expect(eventTypes()).not.toContain('microphone_reused')
   })
 })

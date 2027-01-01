@@ -277,9 +277,8 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
     statusRef.current = next
     setStatus(next)
     audioSession.logEvent(`status:${next}`)
-    // 録音と読み上げの間はマイクを閉じない。それ以外は、使わない時間を数え直して、続いたら閉じる
-    if (next === 'starting' || next === 'recording' || next === 'stopping' || next === 'speaking') keptMic.cancelScheduledClose()
-    else keptMic.scheduleClose()
+    // 録音が終わったら（失敗と取り消しも）、マイクをすぐ閉じる。録音の資源は、この前に片付いている。次の録音で開き直す
+    if (next !== 'starting' && next !== 'recording' && next !== 'stopping') keptMic.close()
   }
 
   // localeLangId は日付と時刻の表示の言語（省略したときは原文の言語）
@@ -645,7 +644,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
   }
 
   // マイクの準備の途中（starting）の取り消し（録音中の画面の × のボタン）。文言は出さない。
-  // getUserMedia を待っている間なら、セッションが取得した stream を残して次の録音で使い回す（中断と同じ）
+  // getUserMedia を待っている間なら、後から届いた stream をすぐ閉じる（中断と同じ）。届く前に次の録音を始めたら、その録音で使う
   const handleCancelStarting = () => {
     if (statusRef.current !== 'starting') return
     void audioSession.abort('cancel')
@@ -728,8 +727,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
     }
     resumed.catch(() => {})
     // 読み上げの前に録音のセッションが残っていれば、異常として記録し、片付けが終わるのを待ってから鳴らす
-    // （マイクは開いたままが正常で、残っていてはいけないのは録音のセッション。ここで吸収して終わりにせず、
-    // 片付けの不具合として直すこと）
+    // （ここで吸収して終わりにせず、片付けの不具合として直すこと）
     if (audioSession.hasActiveSession()) {
       await abortLeftoverSessionBeforeTts()
       if (statusRef.current !== 'ready') return
@@ -941,8 +939,6 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
       el.focus()
       el.setSelectionRange(el.value.length, el.value.length)
     }
-    // 打っている間はマイクを使わないので、すぐ閉じる（読み上げの間は閉じず、終わってから時間を数える）
-    if (statusRef.current !== 'speaking') keptMic.close()
   }
 
   const handleEditConfirm = () => {

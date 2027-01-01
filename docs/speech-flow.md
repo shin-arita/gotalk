@@ -6,7 +6,7 @@ GoTalk の音声処理は、利用者が国旗ボタンから開始した発話�
 
 現在の構成は以下です。
 
-- `getUserMedia` と `MediaRecorder` による録音（マイクはページ全体で1つ持ち、会話の間は使い回し、使わなければ閉じます）
+- `getUserMedia` と `MediaRecorder` による録音（マイクは録音のたびに開き、録音が終わったらすぐ閉じます）
 - `SpeechRecognition` / `webkitSpeechRecognition` による録音中の認識テキスト表示（iPhone と iPad では使いません）
 - 録音終了後の確定翻訳（`/api/interpret`）
 - 文字の入力（原文が空の状態からの入力と、原文の編集）を確定したときの翻訳（`/api/translate`）
@@ -74,7 +74,7 @@ Frontend の音声処理は、画面の `frontend/src/pages/InterpreterPage.tsx`
 
 国旗ボタンは、2 つの選択言語それぞれに表示されます。`handleFlagTap` は、`idle` または `ready` のときに表示中の原文、翻訳文、`ttsText`、バックトランスレーション、エラーメッセージを空にし、状態を `starting` にしてから、タップされた国旗の言語で `start` を呼びます。`starting` と `recording` の間は、画面全体を録音中の画面（オーバーレイ。[ui.md](ui.md) の「録音中の画面」）が覆います。`recording` の間は、録音中の画面のどこをタップしても `stopRecording` を実行します（今までの、同じ国旗の2回目のタップと同じ処理です。`stopRecording` は `recording` のときだけ止めるので、2回目以降のタップは何もしません）。`starting` の間は、録音中の画面の下のボタン（×）だけが取り消し（`handleCancelStarting`）を実行します。`recording` 中に同じ国旗がタップされた場合に `stopRecording` を実行する分岐も、守りとして残しています（録音中の画面が覆っているので、ふつうは届きません）。`recording` 中は反対側の国旗を、`starting`、`stopping`、`processing`、`speaking`、`error` の間は両方の国旗を操作できません。タップの判定には、React の状態ではなく `statusRef` の最新の値を使います。
 
-`start` は、`keptMic` が持っているマイクが使えれば（track が1本以上あり、どれも `ended` でなければ）、`getUserMedia` を呼ばずに、`await` を挟まずにその stream で録音を始めます（利用者の操作の中で同期的に録音を始めます。切り分けの実験（マイクを開いたまま使い回す方式）で、実機で確かめた形です）。使えなければ `keptMic` で `navigator.mediaDevices.getUserMedia({ audio: true })` を呼んでマイク入力を取得します。stream に audio track が1本以上あり、すべての track の `readyState` が `live` であることを確かめてから、`getSupportedMimeType` で選んだ MIME type で `MediaRecorder` を作成して `start()` します。`MediaRecorder.isTypeSupported` で `audio/webm;codecs=opus`、`audio/webm`、`audio/mp4`、`audio/ogg;codecs=opus` の順に確認し、最初に対応しているものを使います。どれにも対応していない場合は MIME type を指定せずに `MediaRecorder` を作成します。ここまで成功したときが録音の成立（マイク ON）で、hook は `onRecordingStarted` で画面に知らせ、画面は状態を `recording` にします。
+マイクは録音が終わるたびに閉じるので、ふつうは録音のたびに `getUserMedia` を呼びます。`start` は、`keptMic` が持っているマイクが使えれば（track が1本以上あり、どれも `ended` でなければ）、`getUserMedia` を呼ばずに、`await` を挟まずにその stream で録音を始めます（利用者の操作の中で同期的に録音を始めます。切り分けの実験（マイクを開いたまま使い回す方式）で、実機で確かめた形です）。使えなければ `keptMic` で `navigator.mediaDevices.getUserMedia({ audio: true })` を呼んでマイク入力を取得します。stream に audio track が1本以上あり、すべての track の `readyState` が `live` であることを確かめてから、`getSupportedMimeType` で選んだ MIME type で `MediaRecorder` を作成して `start()` します。`MediaRecorder.isTypeSupported` で `audio/webm;codecs=opus`、`audio/webm`、`audio/mp4`、`audio/ogg;codecs=opus` の順に確認し、最初に対応しているものを使います。どれにも対応していない場合は MIME type を指定せずに `MediaRecorder` を作成します。ここまで成功したときが録音の成立（マイク ON）で、hook は `onRecordingStarted` で画面に知らせ、画面は状態を `recording` にします。
 
 録音の成立の後に、補助の機能（音量の取得と音声認識）の開始を試みます。補助の機能が失敗しても、メッセージは出さずに録音を続け、診断のログにだけ残します。
 
@@ -149,7 +149,7 @@ stateDiagram-v2
   speaking --> ready: 再生終了、再生の失敗、見張りのタイマー
 ```
 
-`starting` の間の取り消し（`handleCancelStarting`）は、`starting` のときだけ、`abort('cancel')` で録音のセッションを中断して録音の資源を片付け、`idle` に戻します。文言は出しません。`getUserMedia` を待っている間に取り消したときは、取得した stream は `keptMic` が持ち（30 秒の間に次の録音があれば使い、なければ閉じます）、画面には何も知らせません（診断の出来事は `stale_get_user_media_kept`）。取り消した後に遅れて録音の成立が来ないことは、セッションを先に無効にすることで守ります（もし来ても、画面は `starting` でないときの録音の成立を `abort('error')` で片付けます）。
+`starting` の間の取り消し（`handleCancelStarting`）は、`starting` のときだけ、`abort('cancel')` で録音のセッションを中断して録音の資源を片付け、`idle` に戻します。文言は出しません。`getUserMedia` を待っている間に取り消したときは、後から届いた stream を `keptMic` がすぐ閉じ（届く前に次の録音を始めたときは、その録音で使います）、画面には何も知らせません（診断の出来事は `stale_get_user_media_kept`）。取り消した後に遅れて録音の成立が来ないことは、セッションを先に無効にすることで守ります（もし来ても、画面は `starting` でないときの録音の成立を `abort('error')` で片付けます）。
 
 中断（画面が隠れる、ページを離れる、戻る、外れる）のときの遷移は、[6. 録音のライフサイクル](#6-録音のライフサイクル) の表に従います。中断のときに必ず `idle` に戻るわけではありません。
 
@@ -157,7 +157,7 @@ stateDiagram-v2
 
 `status` を `recording` にするのは録音の成立の後です。`getUserMedia` や録音の成立までの処理に失敗した場合は、`recording` を経由せず、`error` を経て `idle` に戻り、メッセージを表示します（[10. エラー処理](#10-エラー処理)）。
 
-「録音のセッションを片付けない限り `processing` に進まず、`ready` にならない限り読み上げを押せない」という状態の順番で、録音の途中に読み上げを鳴らさないことを保証します。マイク（stream）は、録音の後もしばらく開いたままが正常です（[6.1](#61-マイクの持ち方と用語)）。マイクを開いたまま `<audio>` で鳴らすと次の録音が壊れるため、読み上げは `AudioContext` で鳴らします。
+「録音のセッションを片付けない限り `processing` に進まず、`ready` にならない限り読み上げを押せない」という状態の順番で、録音の途中に読み上げを鳴らさないことを保証します。読み上げのときには、マイク（stream）も閉じています（[6.1](#61-マイクの持ち方と用語)）。マイクを開いたまま `<audio>` で鳴らすと次の録音が壊れたことがあるため、読み上げは `AudioContext` で鳴らします。
 
 iPhone は、マイクを開いていないときの `AudioContext` を効果音（Ambient）の扱いにするため、マナーモードでは鳴りません（マイクを開いた後は「録音と再生」の扱いになり、マナーモードでも鳴ります。WebKit Bug 252746）。話さずに文字を入力したときや、写真の翻訳の後は、マイクを開かないので、この扱いのままになります。そのため、読み上げの前に、Audio Session API（`navigator.audioSession.type`）で音の扱いを `play-and-record`（マイクを開いた後と同じ扱い）と宣言します（[9. TTS](#9-tts)）。マイクを開いた後の扱いと同じ値を最初から宣言するので、録音の途中で音の扱いは変わりません。読み上げのたびに `playback` に切り替えて戻すことはしません（マイクを開いたままの間に音の扱いを変えると、`<audio>` のときと同じく録音が壊れるおそれがあるためです）。
 
@@ -165,21 +165,21 @@ iPhone は、マイクを開いていないときの `AudioContext` を効果音
 
 ### 6.1 マイクの持ち方と用語
 
-マイク（stream）は、`keptMic` がページ全体で1つだけ持ちます。会話が続いている間は開いたまま使い回し、使わなくなったら閉じます。
+マイク（stream）は、`keptMic` がページ全体で1つだけ持ちます。録音のたびに開き、録音が終わったらすぐ閉じます。
 
-- 録音のときに `getUserMedia` で開きます。録音の後はすぐには閉じず、録音も読み上げもしていない時間が 30 秒（`KEPT_MIC_IDLE_MS`）続いたら閉じます（track をすべて `stop()` します）。状態が `starting`、`recording`、`stopping`、`speaking` の間は数えず、それ以外の状態に変わるたびに 30 秒を数え直します（`changeStatus` が `keptMic.cancelScheduledClose()` と `keptMic.scheduleClose()` を呼びます）
+- 録音のときに `getUserMedia` で開きます。利用者が止めた後は、`MediaRecorder` の最後のデータがそろい、録音の資源を片付けてから、すぐ閉じます（track をすべて `stop()` します）。翻訳が返るのは待ちません。録音の失敗と、開始の途中の取り消しでも閉じます。状態が `starting`、`recording`、`stopping` 以外に変わるときに、`changeStatus` が `keptMic.close()` を呼びます
 - 離れるとき（`hidden`、`pagehide`、戻る、外れる）は、録音の資源を片付けた後に、すぐ閉じます（`keptMic.close()`）。`getUserMedia` を待っている間に離れたときは、後から届いた stream をすぐ閉じます。閉じる前に次の録音を始めたときは、閉じずにその録音で使います
-- 文字の入力と編集を始めたとき（[ui.md](ui.md) の「原文の入力と編集」）も、すぐ閉じます。読み上げの間に始めたときは、読み上げが終わってから 30 秒を数えます
+- 読み上げ、文字の入力、写真の翻訳の間は、マイクは閉じています
 - `track.enabled` は変えません（無効にしても iPhone のマイクの表示は消えず、次の録音が壊れたため。実機の記録）
-- 閉じた後の録音では、`getUserMedia` でもう一度開きます。そのとき、iPhone の Chrome などでは「マイクへのアクセスが許可されています」のお知らせがもう一度出ることがあります
-- 次の録音では、持っている stream に track が1本以上あり、どれも `ended` でなければ、そのまま使います。track がない、または `ended` の track があるときだけ、古い track をすべて `stop()` してから `getUserMedia` で取り直します。track の `stop()` を呼ぶのは、`keptMic` の中（ここと `close()`）だけです
+- 次の録音では、`getUserMedia` でもう一度開きます。開くまでの間は、録音中の画面のボタンが × で、録音が始まると ■ になります（× の間に話した言葉は録音されません）。iPhone の Chrome などでは、そのたびに「マイクへのアクセスが許可されています」のお知らせが出ることがあります
+- 持っている stream が残っているときの守り：録音の開始のときに、track が1本以上あり、どれも `ended` でなければ、そのまま使います。track がない、または `ended` の track があるときは、古い track をすべて `stop()` してから `getUserMedia` で取り直します。track の `stop()` を呼ぶのは、`keptMic` の中（ここと `close()`）だけです
 - `getUserMedia` を待っている間の2回目の要求には、同じ Promise を返します（2回呼びません）。使える stream を持っているときに `acquire()` が呼ばれた場合は、`getUserMedia` を呼ばずにその stream を返します（古い stream を開いたまま上書きしない守り。今の経路では、セッションは使える stream がないときだけ呼びます）。順番は「待っている Promise があれば返す → 使える stream があれば返す → 使えない stream の track を止める → `getUserMedia`」です
 - track の `ended` の見張りは `keptMic` だけが持ちます。新しい stream を持ったときに、各 track に `ended` の listener を1回だけ付け、`ended` が来たら診断の記録（`endedEvents`。時刻と track の番号、最大 20 件）を残すだけにします（track は止めません。次の録音の開始で取り直します）。録音のセッションなど、ほかからは stream と track に listener を付けません
 - `MediaRecorder`、音量の取得の `AudioContext`、音声認識は、録音ごとに作って片付けます
 
-この形にした理由（2026年10月の iPhone の実機の記録）：
+この形にした理由（2026年10月と2027年1月の iPhone の実機の記録）：
 
-- 録音のたびに開き直すと、iPhone の Chrome などで、タップのたびに「マイクへのアクセスが許可されています」のお知らせが出ます。そのため、会話が続いている間は閉じません（使い回す形は、実機で 10 回とも録音できました）
+- 話し終わってもオレンジ色の点（マイクを使っている印）が残ると、利用者には、まだ聞かれているように見えます。そのため、録音が終わったらすぐ閉じます。前は、お知らせを減らすために、30 秒使わないときに閉じていました。お知らせが会話の邪魔になるときは、この形を見直します
 - iPhone では、音声認識（`webkitSpeechRecognition`）を一度使うと、その後に開き直したマイクから音が来ません（録音が 5 バイトになり、音声認識も文字を返しません）。止める順番や待ち時間を変えても直りませんでした。音声認識を使わなければ、毎回閉じて開き直しても3回とも録音できました
 - そのため、**iPhone と iPad では音声認識を使いません**（`frontend/src/audio/recognitionSupport.ts`）。録音中の画面に途中の文字は出ず、録音を Backend で文字に起こして、原文を翻訳と一緒に出します。**iPhone と iPad で音声認識を使う形に戻すと、マイクを閉じた後の録音が空になります。** 戻すときは、実機で「閉じた後にもう一度話す」を確かめます
 - ほかのブラウザ（Android、パソコン）では、今までどおり音声認識を使います
@@ -316,7 +316,7 @@ iPhone は、マイクを開いていないときの `AudioContext` を効果音
 - `requestAnimationFrame` の番号が空なら取り消しません
 - 音声認識が空なら何もしません。`stop()` の例外は捨てます
 
-`handleSpeak` の最初には、「有効な録音のセッションが残っていれば、中断の片付けが終わるのを待ってから鳴らす」守りがあります（マイクは開いたままが正常で、残っていてはいけないのは録音のセッションです）。読み上げ用の `AudioContext` を作れずに戻るとき（[9. TTS](#9-tts)）も、戻る前に同じ記録と片付けをします。これは正常な経路では起きない異常の検知で、`unexpected_active_audio_session_before_tts` を診断のログと `console.warn` に残します。これが出た場合は、片付けの不具合として直します。
+`handleSpeak` の最初には、「有効な録音のセッションが残っていれば、中断の片付けが終わるのを待ってから鳴らす」守りがあります。読み上げ用の `AudioContext` を作れずに戻るとき（[9. TTS](#9-tts)）も、戻る前に同じ記録と片付けをします。これは正常な経路では起きない異常の検知で、`unexpected_active_audio_session_before_tts` を診断のログと `console.warn` に残します。これが出た場合は、片付けの不具合として直します。
 
 ### 6.9 診断の情報
 
