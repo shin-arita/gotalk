@@ -93,6 +93,12 @@ type propNounEntry struct {
 // kataToRomaji converts a katakana string to ASCII Hepburn romanization.
 // Long vowels are collapsed (uu→u, ou→o, oo→o, etc.). Returns ("", false) on failure.
 func kataToRomaji(kata string) (string, bool) {
+	raw, ok := kataToFullRomaji(kata)
+	return collapseLongVowels(raw), ok
+}
+
+// kataToFullRomaji is kataToRomaji with the long vowels as they are written in katakana (ユウキ → yuuki).
+func kataToFullRomaji(kata string) (string, bool) {
 	runes := []rune(kata)
 	var sb strings.Builder
 	i := 0
@@ -138,10 +144,7 @@ func kataToRomaji(kata string) (string, bool) {
 		i++
 	}
 
-	raw := sb.String()
-	// Collapse long vowel sequences
-	raw = collapseLongVowels(raw)
-	return raw, true
+	return sb.String(), true
 }
 
 func collapseLongVowels(s string) string {

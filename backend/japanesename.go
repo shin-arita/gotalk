@@ -23,6 +23,8 @@ type readings struct {
 	counts map[string]int
 	// romaji is the same by lower case romaji, without long vowels as kataToRomaji writes it.
 	romaji map[string]romajiReading
+	// full has the readings by romaji with the long vowels (yuuki → ユウキ).
+	full map[string]string
 }
 
 // romajiReading is the usual katakana for a romaji, and how many names have that romaji. long is the
@@ -55,7 +57,7 @@ var japaneseNames = sync.OnceValue(func() nameReadings {
 			given[reading]++
 		}
 	}
-	return nameReadings{readings{family, usualReadings(family)}, readings{given, usualReadings(given)}}
+	return nameReadings{newReadings(family), newReadings(given)}
 })
 
 // clearOrder reports whether the order of two words, a family name and a given name, is clear: many
@@ -63,6 +65,16 @@ var japaneseNames = sync.OnceValue(func() nameReadings {
 // the first word as their reading, and then the second word, for each order.
 func clearOrder(family, given, reverseFamily, reverseGiven int) bool {
 	return family*given > 4*reverseFamily*reverseGiven
+}
+
+func newReadings(counts map[string]int) readings {
+	full := map[string]string{}
+	for _, reading := range slices.Sorted(maps.Keys(counts)) {
+		if romaji, ok := kataToFullRomaji(reading); ok && counts[reading] > counts[full[romaji]] {
+			full[romaji] = reading
+		}
+	}
+	return readings{counts, usualReadings(counts), full}
 }
 
 // usualReadings returns the readings by romaji. Romaji does not tell a long vowel (Taro is タロウ, and
@@ -190,7 +202,7 @@ func latinFullNames(text string) []latinFullName {
 		if !clearOrder(familyReading.count, givenReading.count, n.family.romaji[g].count, n.given.romaji[f].count) {
 			continue
 		}
-		names = append(names, latinFullName{text[a[0]:b[1]], given, family, givenReading.forWord(given), familyReading.forWord(family)})
+		names = append(names, latinFullName{text[a[0]:b[1]], given, family, n.given.forWord(given), n.family.forWord(family)})
 		i++
 	}
 	return names
@@ -199,12 +211,19 @@ func latinFullNames(text string) []latinFullName {
 // longO is the h that marks a long o (Ohtani, Satoh).
 var longO = regexp.MustCompile(`oh([^aiueoy]|$)`)
 
-// forWord returns the katakana for the word as it is spelled.
-func (r romajiReading) forWord(word string) string {
-	if r.long != "" && longO.MatchString(strings.ToLower(word)) {
-		return r.long
+// forWord returns the katakana for a name as it is spelled: with the long vowels that the spelling shows
+// (Yuuki, Ohtani), or else the usual one.
+func (r readings) forWord(word string) string {
+	word = strings.ToLower(word)
+	usual := r.romaji[plainRomaji(word)]
+	switch {
+	case collapseLongVowels(word) != word && r.full[word] != "":
+		return r.full[word]
+	case usual.long != "" && longO.MatchString(word):
+		return usual.long
+	default:
+		return usual.kata
 	}
-	return r.kata
 }
 
 // plainRomaji returns the word in lower case, without long vowels, as kataToRomaji writes it.

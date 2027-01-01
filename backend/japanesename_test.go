@@ -73,6 +73,7 @@ func TestExtractLatinFullNames(t *testing.T) {
 		{"my name is shin arita", "my name is アリタ シン", "my name is Arita Shin"},
 		{"Call Yuki Nakamura, Kenichi Sato and Keiko Inoue.", "Call ナカムラ ユキ, サトウ ケンイチ and イノウエ ケイコ.", "Call Nakamura Yuki, Sato Kenichi and Inoue Keiko."},
 		{"Shohei Ohtani, Kenji Suzuki and Yoko Ono", "オオタニ ショウヘイ, スズキ ケンジ and オノ ヨウコ", "Ohtani Shohei, Suzuki Kenji and Ono Yoko"},
+		{"My name is Yuuki Nakamura, and this is Kouji Satou.", "My name is ナカムラ ユウキ, and this is サトウ コウジ.", "My name is Nakamura Yuuki, and this is Satou Kouji."},
 		{"Mr. Taro Tanaka's bag", "Mr. タナカ タロウ's bag", "Mr. Tanaka Taro's bag"},
 		{"Taro  Tanaka and Taro Tanaka", "タナカ タロウ and タナカ タロウ", "Tanaka Taro and Tanaka Taro"},
 		// left to OpenAI
