@@ -2,26 +2,37 @@ package main
 
 import "github.com/ikawaha/kagome/v2/tokenizer"
 
-// The order of a person's name (docs/proper-noun-protection.md 11). A Japanese full name, said family
-// name first, follows the order of the target language. Every other name keeps the order it was said
-// in, and so does a Japanese name whose family name cannot be told from its given name.
+// The order of a person's name (docs/proper-noun-protection.md 11). It is the one usual in the target
+// language. A Japanese full name is given name first in English and Thai (田中太郎 → Taro Tanaka) and
+// family name first in the others (Shin Arita → アリタ シン). A Western name keeps its order in every
+// language, and so does a name whose family name cannot be told from its given name.
 
 // givenNameFirst has the supported languages that put the given name first.
 var givenNameFirst = map[string]bool{"en": true, "th": true}
 
 const (
 	nameOrderKeep = "Keep the parts of a person's name in the same order as in the input. Do NOT swap the family name and the given name."
-	nameOrderSwap = "A Japanese person's full name is said family name first. Write it given name first (example: 田中太郎 → Taro Tanaka). " +
+	// nameOrderSwap is for a language that puts the given name first.
+	nameOrderSwap = "A Japanese person's full name is said family name first. Write it given name first (examples: 田中太郎 → Taro Tanaka, タナカ タロウ → Taro Tanaka). " +
 		"If you cannot tell which part is the family name, or the name is not a Japanese one, keep the order of the input."
+	// nameOrderFamilyFirst is for a language that puts the family name first. A Western name keeps its
+	// order there too.
+	nameOrderFamilyFirst = "If a person's name is clearly from a country that puts the family name first (Japan, China, Korea or Vietnam: the family name and the given name are both from there), write the family name first (example: Shin Arita → Arita Shin). " +
+		"Keep the parts of any other name in the same order as in the input, also when only one part is from such a country or you are not sure (examples: Michael Jackson, Emily Tanaka)."
 	nameOrderBack = "Write a Japanese person's full name family name first (example: Taro Tanaka → 田中太郎). Keep the order of any other name."
 )
 
-// nameOrderRule is the rule for translating from srcID into tgtID.
+// nameOrderRule is the rule for translating from srcID into tgtID: the order is the one of the target
+// language, so there is something to do only when the two languages differ in it.
 func nameOrderRule(srcID, tgtID string) string {
-	if srcID == "ja" && givenNameFirst[tgtID] {
+	switch {
+	case givenNameFirst[srcID] == givenNameFirst[tgtID]:
+		return nameOrderKeep
+	case givenNameFirst[tgtID]:
 		return nameOrderSwap
+	default:
+		return nameOrderFamilyFirst
 	}
-	return nameOrderKeep
 }
 
 // backNameOrderRule is the rule for translating the result of srcID → tgtID back into srcID.
@@ -29,21 +40,22 @@ func backNameOrderRule(srcID, tgtID string) string {
 	if srcID == "ja" && givenNameFirst[tgtID] {
 		return nameOrderBack
 	}
-	return nameOrderKeep
+	return nameOrderRule(tgtID, srcID)
 }
 
 // pairNameOrderRule is the rule when OpenAI determines which of the two languages is the source.
 func pairNameOrderRule(a, b string) string {
-	if nameOrderRule(a, b) == nameOrderSwap || nameOrderRule(b, a) == nameOrderSwap {
-		return "When the source language is ja: " + nameOrderSwap + " When it is another language: " + nameOrderKeep
+	intoA, intoB := nameOrderRule(b, a), nameOrderRule(a, b)
+	if intoA == intoB {
+		return intoA
 	}
-	return nameOrderKeep
+	return "When the target language is " + a + ": " + intoA + " When the target language is " + b + ": " + intoB
 }
 
 const (
 	properNounRule = "Proper nouns that DO appear in the input must NOT be semantically translated; keep the original form or romanize phonetically."
 	// nameInJapanese makes a name readable, and readable aloud, to a Japanese listener.
-	nameInJapanese = "Exception, when the target language is ja: write a person's name in katakana as it is pronounced, with ・ between its parts, and translate the rest of the sentence as usual (example: My name is Michael Jackson → 私の名前はマイケル・ジャクソンです). " +
+	nameInJapanese = "Exception, when the target language is ja: write a person's name in katakana as it is pronounced, with ・ between the parts of a foreign name and a space between the parts of a Japanese name, and translate the rest of the sentence as usual (examples: My name is Michael Jackson → 私の名前はマイケル・ジャクソンです, My name is Shin Arita → 私の名前はアリタ シンです). " +
 		"Keep a name written in Chinese characters as it is, and never guess the Chinese characters of a name. This is only for people: keep the usual form of company, brand and product names."
 )
 

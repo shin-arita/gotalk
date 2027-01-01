@@ -428,7 +428,9 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 
 	debugLog("受信テキスト: %q", transcribedText)
 
-	useProtection := (srcLang.ID == "ja" && hasJapaneseChars(transcribedText)) || (tgtLang.ID != "ja" && hasIntroPatterns(transcribedText))
+	// A name after "my name is" is protected only when it stays as it was said. A language that puts the
+	// family name first needs the name itself in the prompt (nameOrderFamilyFirst).
+	useProtection := (srcLang.ID == "ja" && hasJapaneseChars(transcribedText)) || (givenNameFirst[tgtLang.ID] && hasIntroPatterns(transcribedText))
 
 	if useProtection {
 		translatedRaw, backTranslationRaw, entries, perr := runProtectedTranslation(
@@ -613,29 +615,22 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 		// Without kana, OpenAI determines the language on the normal path.
 		hasJaChars = hasKana(req.Text)
 	}
-	useProtection := (jaInCandidates && hasJaChars) || (!jaInCandidates && hasIntroPatterns(req.Text))
+	// An English name is protected only when it stays as it was said (see interpretHandler).
+	useProtection := (jaInCandidates && hasJaChars) || (givenNameFirst[lang0.ID] && givenNameFirst[lang1.ID] && hasIntroPatterns(req.Text))
 
 	var srcLang, tgtLang LangInfo
 	var translatedText, backTranslation, ttsText string
 
 	if useProtection {
-		// sourceLanguage determined here, not by OpenAI
-		if hasJaChars {
-			// Japanese text: Japanese is source
-			if lang0.ID == "ja" {
-				srcLang, tgtLang = lang0, lang1
-			} else {
-				srcLang, tgtLang = lang1, lang0
-			}
-		} else {
-			// Non-Japanese text (intro patterns detected): non-Japanese language is source
-			if lang0.ID == "ja" {
-				srcLang, tgtLang = lang1, lang0
-			} else if lang1.ID == "ja" {
-				srcLang, tgtLang = lang0, lang1
-			} else {
-				srcLang, tgtLang = lang0, lang1
-			}
+		// sourceLanguage determined here, not by OpenAI: Japanese for Japanese text, and English for
+		// "my name is"
+		spoken := "en"
+		if jaInCandidates {
+			spoken = "ja"
+		}
+		srcLang, tgtLang = lang0, lang1
+		if lang1.ID == spoken {
+			srcLang, tgtLang = lang1, lang0
 		}
 
 		translatedRaw, backTranslationRaw, entries, perr := runProtectedTranslation(

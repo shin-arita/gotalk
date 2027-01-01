@@ -55,8 +55,11 @@ func TestNameOrderRules(t *testing.T) {
 	for _, tc := range []struct{ src, tgt, rule, back string }{
 		{"ja", "en", nameOrderSwap, nameOrderBack}, {"ja", "th", nameOrderSwap, nameOrderBack},
 		{"ja", "ko", nameOrderKeep, nameOrderKeep}, {"ja", "vi", nameOrderKeep, nameOrderKeep},
-		{"en", "ja", nameOrderKeep, nameOrderKeep}, {"en", "ko", nameOrderKeep, nameOrderKeep},
-		{"zh-CN", "en", nameOrderKeep, nameOrderKeep},
+		{"en", "ja", nameOrderFamilyFirst, nameOrderSwap}, {"th", "ja", nameOrderFamilyFirst, nameOrderSwap},
+		{"en", "ko", nameOrderFamilyFirst, nameOrderSwap}, {"th", "zh-TW", nameOrderFamilyFirst, nameOrderSwap},
+		{"en", "zh-CN", nameOrderFamilyFirst, nameOrderSwap}, {"en", "vi", nameOrderFamilyFirst, nameOrderSwap},
+		{"zh-CN", "en", nameOrderSwap, nameOrderFamilyFirst}, {"ko", "th", nameOrderSwap, nameOrderFamilyFirst},
+		{"ko", "ja", nameOrderKeep, nameOrderKeep}, {"en", "th", nameOrderKeep, nameOrderKeep},
 	} {
 		src, _ := lookupLanguage(tc.src)
 		tgt, _ := lookupLanguage(tc.tgt)
@@ -66,10 +69,95 @@ func TestNameOrderRules(t *testing.T) {
 		if p := backTranslatePrompt(src, tgt, "x"); !strings.Contains(p, tc.back) {
 			t.Errorf("%s → %s, back: %s", tc.src, tc.tgt, p)
 		}
-		pair := photoPrompt(src, tgt)
-		if strings.Contains(pair, nameOrderSwap) != (tc.rule == nameOrderSwap || tc.src == "en" && tc.tgt == "ja") || !strings.Contains(pair, nameOrderKeep) {
-			t.Errorf("%s and %s: %s", tc.src, tc.tgt, pair)
+		// A pair gets the rule of each direction, whatever the order of the two languages.
+		for _, pair := range []string{photoPrompt(src, tgt), photoPrompt(tgt, src)} {
+			for _, rule := range []string{nameOrderSwap, nameOrderKeep, nameOrderFamilyFirst} {
+				if want := rule == nameOrderRule(tc.src, tc.tgt) || rule == nameOrderRule(tc.tgt, tc.src); strings.Contains(pair, rule) != want {
+					t.Errorf("%s and %s: rule %q, want %v: %s", tc.src, tc.tgt, rule, want, pair)
+				}
+			}
 		}
+	}
+}
+
+// The katakana form アリタ シン once came out in Korean and Thai too: it must be only in
+// the prompt for Japanese.
+func TestNameRules_KatakanaOnlyForJapanese(t *testing.T) {
+	langs := []string{"ja", "en", "zh-CN", "zh-TW", "ko", "th", "vi"}
+	for _, s := range langs {
+		for _, d := range langs {
+			if s == d {
+				continue
+			}
+			src, _ := lookupLanguage(s)
+			tgt, _ := lookupLanguage(d)
+			p := translatePrompt(src, tgt, "x")
+			if strings.Contains(p, nameInJapanese) != (d == "ja") {
+				t.Errorf("%s → %s: %s", s, d, p)
+			}
+			if strings.Contains(p, "アリタ") != (d == "ja") {
+				t.Errorf("%s → %s has the katakana name: %s", s, d, p)
+			}
+		}
+	}
+}
+
+// Only names from countries that put the family name first are swapped.
+func TestNameOrderFamilyFirst_KeepsOtherNames(t *testing.T) {
+	for _, want := range []string{"Michael Jackson", "Emily Tanaka", "only one part", "you are not sure", "same order as in the input"} {
+		if !strings.Contains(nameOrderFamilyFirst, want) {
+			t.Errorf("the rule does not have %q", want)
+		}
+	}
+}
+
+// "My name is" goes through the protection, which keeps the name as it was said, only between English
+// and Thai. In the other languages OpenAI gets the name itself and the rule for the order.
+func TestEnglishIntroName_ByTarget(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	const text = "My name is Shin Arita"
+	for _, tc := range []struct {
+		tgt       string
+		protected bool
+	}{{"th", true}, {"ja", false}, {"ko", false}, {"vi", false}, {"zh-CN", false}, {"zh-TW", false}} {
+		tgt, _ := lookupLanguage(tc.tgt)
+		en := `{"id":"en","label":"English"}`
+		other := `{"id":"` + tgt.ID + `","label":"` + tgt.Label + `"}`
+		replies := []string{openAITextResponse("X __GT_PROPN_000__"), openAITextResponse("My name is __GT_PROPN_000__")}
+		if !tc.protected {
+			replies = []string{openAITextResponse(`{"sourceLanguage":"en","targetLanguage":"` + tc.tgt + `","translatedText":"X Arita Shin"}`), openAITextResponse(text)}
+		}
+		for _, langs := range []string{"[" + en + "," + other + "]", "[" + other + "," + en + "]"} {
+			mock := newRecordingMock(t, replies...)
+			rec := postJSON(translateHandler, "/api/translate", `{"text":"`+text+`","languages":`+langs+`}`)
+			checkIntroName(t, "translate "+langs, rec, mock, tc.tgt, tc.protected)
+		}
+		if !tc.protected {
+			replies[0] = openAITextResponse("X Arita Shin")
+		}
+		mock := newRecordingMock(t, replies...)
+		req, err := buildInterpretRequestWithTranscript(testRecording, other, en, "en", text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		interpretHandler(rec, req)
+		checkIntroName(t, "interpret "+tc.tgt, rec, mock, tc.tgt, tc.protected)
+	}
+}
+
+func checkIntroName(t *testing.T, name string, rec *httptest.ResponseRecorder, mock *recordingMock, tgt string, protected bool) {
+	t.Helper()
+	want := "X Arita Shin"
+	if protected {
+		want = "X Shin Arita"
+	}
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `"sourceLanguage":"en"`) || !strings.Contains(body, `"targetLanguage":"`+tgt+`"`) || !strings.Contains(body, want) {
+		t.Errorf("%s: status=%d body=%s", name, rec.Code, body)
+	}
+	if first := mock.inputs[0].Input; len(mock.inputs) != 2 || strings.Contains(first, "My name is Shin Arita\"") == protected || strings.Contains(first, nameOrderFamilyFirst) == protected {
+		t.Errorf("%s: calls=%d prompt=%s", name, len(mock.inputs), first)
 	}
 }
 
@@ -78,7 +166,7 @@ func TestTranslateHandler_NameOrderRuleInThePrompts(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	for _, tc := range []struct{ text, source, target, rule, back string }{
 		{"わたしのなまえはありたしんです", "ja", "en", nameOrderSwap, nameOrderBack},
-		{"my name is shin arita", "en", "ja", nameOrderKeep, nameOrderKeep},
+		{"my name is shin arita", "en", "ja", nameOrderFamilyFirst, nameOrderSwap},
 	} {
 		mock := newRecordingMock(t, openAITextResponse(`{"sourceLanguage":"`+tc.source+`","targetLanguage":"`+tc.target+`","translatedText":"x"}`), openAITextResponse("back"))
 		req := httptest.NewRequest(http.MethodPost, "/api/translate", strings.NewReader(`{"text":"`+tc.text+`","languages":[{"id":"ja","label":"Japanese"},{"id":"en","label":"English"}]}`))
