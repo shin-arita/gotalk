@@ -50,6 +50,8 @@ Docker は、利用者ごとに root でない形（rootless）で動かしま�
    cd ~/gotalk-setup && sudo bash deploy/server/setup.sh ~/settings
    ```
 
+   画面に出しながら記録も残したいときに、`sudo … | tee` の形にしません。Ubuntu 26.04 の sudo では、途中の apt が一時停止したまま進まなくなりました。先に `sudo true` でパスワードを入れ、`sudo setsid --wait bash deploy/server/setup.sh ~/settings </dev/null >setup.log 2>&1` で動かします。
+
 4. **今の接続を切らずに**、別の画面から人の鍵で入れることを確かめます。入れないときは、残してある接続か、サーバーの会社のコンソールで直します。
 5. サーバーの外から、SSH・80・443 のほかの口に届かないことを確かめます。
 
@@ -61,7 +63,7 @@ sudo bash deploy/server/setup.sh --check
 
 ## 3. OpenAI のキーを入れる
 
-本番とステージングで別のキーを使います。キーは画面にも命令の履歴にも残しません。`production` を `staging` に変えて、2回行います。
+本番とステージングで別のキーを使います。キーは画面にも命令の履歴にも残しません。次の命令は、手元ではなく、サーバーに入った画面の `~/gotalk-setup` で打ちます（5 章の命令も同じです）。`production` を `staging` に変えて、2回行います。
 
 ```bash
 e=production

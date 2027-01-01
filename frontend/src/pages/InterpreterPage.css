@@ -181,6 +181,14 @@
   color: var(--color-text-secondary);
 }
 
+/* 写真の翻訳：元の行は翻訳のカードに全部並ぶので、ここは2行までにする（訳とボタンを画面の下に押し出さない） */
+.source-card__text--photo {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
 /* カメラのボタン（写真から翻訳）。鉛筆のボタンと同じ大きさと見た目で、原文のカードの左端の縦の中心に置く */
 .source-card__camera {
   position: absolute;

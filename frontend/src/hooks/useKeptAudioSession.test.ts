@@ -559,6 +559,18 @@ describe('useKeptAudioSession: recognition restart', () => {
     expect(JSON.stringify(session.getDiagnostics())).not.toContain('こんにちは')
   })
 
+  it.each([
+    ['two finished sentences', [['My name is Michael Jackson', true], ['Where is bus stop', false]], 'My name is Michael Jackson Where is bus stop'],
+    ['two finished sentences in Japanese', [['私の名前は有田です', true], ['駅はどこですか', true]], '私の名前は有田です 駅はどこですか'],
+    ['a space that is already there', [['hello', true], [' world', true], [' again ', true], ['and again', false]], 'hello world again and again'],
+    ['an unfinished result', [['こんに', false], ['ちは', false]], 'こんにちは'],
+    ['empty results', [['', true], ['hello', true], ['', false]], 'hello'],
+  ] as [string, [string, boolean][], string][])('joins the results: %s', async (_name, results, expected) => {
+    const { callbacks } = await startFirst()
+    recognitions.instances[0].onresult?.({ results: results.map(([transcript, isFinal]) => Object.assign([{ transcript }], { isFinal })) })
+    expect(callbacks.onTranscript).toHaveBeenCalledWith(expected)
+  })
+
   it('swallows a restart failure', async () => {
     await startFirst()
     const recognition = recognitions.instances[0]

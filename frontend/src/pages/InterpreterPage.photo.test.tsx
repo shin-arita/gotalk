@@ -740,6 +740,8 @@ describe('InterpreterPage photo: result (GOTALK-7 6.1.3 to 6.1.5)', () => {
     expect(backTranslationSection()).toBeNull()
     expect(document.querySelector('.translation-card__text')).toBeNull()
     expect(css()).toMatch(/\.photo-lines__translation\s*\{[^}]*font-size:\s*22px;/)
+    expect(document.querySelector('.source-card__text')).toHaveClass('source-card__text--photo')
+    expect(css()).toMatch(/\.source-card__text--photo\s*\{[^}]*-webkit-line-clamp:\s*2;/)
     expect(historyItems()).toHaveLength(1)
     expect(historyItems()[0]).toMatchObject({ source: PHOTO_OK.sourceText, translation: PHOTO_OK.translatedText })
     await act(async () => { fireEvent.click(speakButton()!) })
@@ -787,6 +789,7 @@ describe('InterpreterPage photo: result (GOTALK-7 6.1.3 to 6.1.5)', () => {
     expect(document.querySelector('.translation-card__text')?.textContent).toBe('訳:ラーメン')
     expect(backTranslationSection()).not.toBeNull()
     expect(screen.getByText('逆:ラーメン')).toBeInTheDocument()
+    expect(document.querySelector('.source-card__text')).not.toHaveClass('source-card__text--photo')
   })
 
   it('clears the lines when the next photo starts', async () => {

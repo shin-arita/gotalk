@@ -1124,7 +1124,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
               aria-label="原文を編集"
             />
           ) : (
-            <p className={`source-card__text${!recognizedText ? ' source-card__text--placeholder' : ''}`}>
+            <p className={`source-card__text${!recognizedText ? ' source-card__text--placeholder' : ''}${photoLines.length > 0 ? ' source-card__text--photo' : ''}`}>
               {recognizedText}
             </p>
           )}
