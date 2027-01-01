@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/coder/websocket"
@@ -319,6 +321,33 @@ func pcmToWAV(pcm []byte, sampleRate int) []byte {
 	copy(out[36:], "data")
 	le.PutUint32(out[40:], uint32(len(pcm)))
 	return append(out, pcm...)
+}
+
+// synthesizeWhole reads the text aloud, and once more when the model did not read it as written: it
+// leaves words out now and then (1 or 2 of 70 sentences on the staging server). It never fails or
+// stops because of the second reading. readings is the number of readings that succeeded.
+func synthesizeWhole(ctx context.Context, synth speechSynthesizer, text string) (audio speechAudio, readings int, err error) {
+	start := time.Now()
+	first, err := synth.synthesize(ctx, text)
+	if err != nil {
+		return speechAudio{}, 0, err
+	}
+	// Numbers can be spelled out in the transcript, so a difference there tells nothing.
+	if spokenMatch(text, first.spoken) != "no" || strings.ContainsFunc(text, unicode.IsNumber) || time.Since(start) > ttsRetryWithin {
+		return first, 1, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, ttsRetryWithin)
+	defer cancel()
+	second, err := synth.synthesize(ctx, text)
+	if err != nil {
+		log.Printf("WARN: tts: second reading failed, using the first: %v", err)
+		return first, 1, nil
+	}
+	// When neither matches, the longer one is the less likely to have left words out.
+	if spokenMatch(text, second.spoken) == "no" && len(second.data) < len(first.data) {
+		return first, 2, nil
+	}
+	return second, 2, nil
 }
 
 // spokenMatch compares the provider's transcript with the requested text, ignoring case, spaces

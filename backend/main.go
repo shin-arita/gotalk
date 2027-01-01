@@ -125,14 +125,14 @@ func ttsHandler(w http.ResponseWriter, r *http.Request) {
 
 	// 呼び出しから音声を受け取り終わるまでの時間を記録する（読み上げの本文は出さない）
 	start := time.Now()
-	audio, err := synth.synthesize(ctx, req.Text)
+	audio, readings, err := synthesizeWhole(ctx, synth, req.Text)
 	if err != nil {
 		log.Printf("TTS error: %v", err)
 		writeUpstreamError(w, ctx, endpoint, err, "tts failed")
 		return
 	}
-	log.Printf("tts: runes=%d bytes=%d openai_ms=%d spoken_match=%s", utf8.RuneCountInString(req.Text), len(audio.data),
-		time.Since(start).Milliseconds(), spokenMatch(req.Text, audio.spoken))
+	log.Printf("tts: runes=%d bytes=%d openai_ms=%d readings=%d spoken_match=%s", utf8.RuneCountInString(req.Text), len(audio.data),
+		time.Since(start).Milliseconds(), readings, spokenMatch(req.Text, audio.spoken))
 
 	w.Header().Set("Content-Type", audio.contentType)
 	w.Write(audio.data)

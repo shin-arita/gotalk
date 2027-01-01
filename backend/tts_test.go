@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -244,4 +245,61 @@ func TestSpokenMatch(t *testing.T) {
 			t.Errorf("spokenMatch(%q, %q)=%s want %s", tc.text, tc.spoken, got, tc.want)
 		}
 	}
+}
+
+// fakeSynthesizer gives the readings in order. A reading without data is a failure.
+type fakeSynthesizer struct {
+	readings []speechAudio
+	calls    int
+}
+
+func (f *fakeSynthesizer) synthesize(context.Context, string) (speechAudio, error) {
+	r := f.readings[f.calls]
+	f.calls++
+	if r.data == nil {
+		return speechAudio{}, errors.New("failed")
+	}
+	return r, nil
+}
+
+func TestSynthesizeWhole(t *testing.T) {
+	reading := func(data, spoken string) speechAudio { return speechAudio{data: []byte(data), spoken: spoken} }
+	for _, tc := range []struct {
+		name, text string
+		readings   []speechAudio
+		want       string // the data of the reading used
+		calls, ok  int
+	}{
+		{"read as written", "go home", []speechAudio{reading("first", "Go home.")}, "first", 1, 1},
+		{"no transcript", "go home", []speechAudio{reading("first", "")}, "first", 1, 1},
+		{"a number may be spelled out", "3 eggs", []speechAudio{reading("first", "three eggs")}, "first", 1, 1},
+		{"words left out once", "go home", []speechAudio{reading("first", "go"), reading("2nd", "go home")}, "2nd", 2, 2},
+		{"twice: the longer first", "go home", []speechAudio{reading("first", "go"), reading("2nd", "go")}, "first", 2, 2},
+		{"twice: the longer second", "go home", []speechAudio{reading("first", "go"), reading("second", "home")}, "second", 2, 2},
+		{"the second fails", "go home", []speechAudio{reading("first", "go"), {}}, "first", 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeSynthesizer{readings: tc.readings}
+			audio, readings, err := synthesizeWhole(context.Background(), f, tc.text)
+			if err != nil || string(audio.data) != tc.want || f.calls != tc.calls || readings != tc.ok {
+				t.Errorf("data=%q calls=%d readings=%d err=%v", audio.data, f.calls, readings, err)
+			}
+		})
+	}
+
+	t.Run("the first fails", func(t *testing.T) {
+		f := &fakeSynthesizer{readings: []speechAudio{{}}}
+		if _, _, err := synthesizeWhole(context.Background(), f, "go home"); err == nil || f.calls != 1 {
+			t.Errorf("err=%v calls=%d", err, f.calls)
+		}
+	})
+	t.Run("no second reading after a slow first one", func(t *testing.T) {
+		orig := ttsRetryWithin
+		ttsRetryWithin = -1
+		t.Cleanup(func() { ttsRetryWithin = orig })
+		f := &fakeSynthesizer{readings: []speechAudio{reading("first", "go")}}
+		if audio, _, err := synthesizeWhole(context.Background(), f, "go home"); err != nil || string(audio.data) != "first" || f.calls != 1 {
+			t.Errorf("data=%q err=%v calls=%d", audio.data, err, f.calls)
+		}
+	})
 }

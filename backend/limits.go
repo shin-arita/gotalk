@@ -51,7 +51,7 @@ const (
 	maxTranslationCalls       = 2 * (1 + maxTranslationRetries)
 	maxTranslateRequestCalls  = maxTranslationCalls
 	maxInterpretRequestCalls  = 1 + maxTranslationCalls
-	maxTTSRequestCalls        = 1
+	maxTTSRequestCalls        = 2 // the reading, and one more when words were left out (synthesizeWhole)
 	maxPhotoRequestCalls      = 1
 	openAIClientTimeout       = 120 * time.Second
 	maxUpstreamRetryAfterSecs = 60
@@ -63,7 +63,10 @@ var (
 	interpretDeadline = 55 * time.Second
 	translateDeadline = 25 * time.Second
 	ttsDeadline       = 25 * time.Second
-	photoDeadline     = 55 * time.Second
+	// ttsRetryWithin limits the wait for a second reading: there is none after a slower first one,
+	// and it is given up after this time.
+	ttsRetryWithin = 6 * time.Second
+	photoDeadline  = 55 * time.Second
 )
 
 // openAIClient is the HTTP client for every OpenAI request. Its timeout is a safety net longer

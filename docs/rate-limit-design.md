@@ -247,7 +247,7 @@ ffmpeg -nostdin -hide_banner -loglevel error
 ### 5.4 1リクエストあたりの OpenAI の呼び出しの最大回数
 
 - 実装の中の再試行とフォールバックをすべて洗い出し、1リクエストあたりの OpenAI の呼び出しの最大回数を、コードの定数とテストで固定する
-  - 今の見込み：`/api/translate` は最大6回程度、`/api/interpret`（transcript なし）は文字起こし2回＋翻訳の処理、`/api/tts` は1回
+  - 今の見込み：`/api/translate` は最大6回程度、`/api/interpret`（transcript なし）は文字起こし2回＋翻訳の処理、`/api/tts` は1回（読んだ文が元の文と違うときは、読み直して2回）
 - 再試行の回数は、今の「翻訳と逆翻訳でそれぞれ1回まで」を上限として明示する
 
 ### 5.5 日次の枠（永続化、重み付き、fail closed）
