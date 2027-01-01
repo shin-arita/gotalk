@@ -105,21 +105,22 @@ const editButton = () => document.querySelector<HTMLButtonElement>('.source-card
 const sourceCard = () => document.querySelector<HTMLElement>('.source-card')!
 const sourceText = () => document.querySelector<HTMLElement>('.source-card__text')
 const textarea = () => screen.queryByRole('textbox', { name: '原文を編集' }) as HTMLTextAreaElement | null
-const editShield = () => document.querySelector<HTMLElement>('.edit-confirm-shield')
+// 編集の間だけ印が付く、画面の一番上の要素。textarea の外のタップを受けて、確定だけをする
+const editingPage = () => document.querySelector<HTMLElement>('.interpreter-page--editing')
 const flagButton = (lang: Language) => screen.getByRole('button', { name: new RegExp(`^${lang.label}(で話す|の録音を停止)$`) })
 const translateCalls = () => fetchMock.mock.calls.filter((call: unknown[]) => String(call[0]) === '/api/translate')
 const ttsCalls = () => fetchMock.mock.calls.filter((call: unknown[]) => String(call[0]) === '/api/tts')
 const translationText = () => document.querySelector<HTMLElement>('.translation-card__text')?.textContent
 const historySources = () => [...document.querySelectorAll('.history-item__source')].map(el => el.textContent)
 
-// 画面のその位置をタップする。編集の間は、原文のカードの外へのタップは、透明な覆いに届く
-// （原文のカードは覆いより上にある）。覆いの mousedown は既定の動き（フォーカスの移動）を止める。
+// 画面のその位置をタップする。編集の間は、ボタンはタップの対象から外れ（pointer-events: none）、下の要素に届く。
+// textarea の外の mousedown は、既定の動き（フォーカスの移動）を止める。
 // iPhone の Safari と同じく、押せない要素のタップでは blur は起きないものとする（確定は click の処理で行う）
 function tapAt(el: Element) {
-  const shield = editShield()
-  const target = shield && !sourceCard().contains(el) ? shield : el
+  const editing = editingPage() !== null
+  const target = editing ? el.closest('button')?.parentElement ?? el : el
   const notPrevented = fireEvent.mouseDown(target)
-  if (target === shield) expect(notPrevented).toBe(false)
+  if (editing) expect(notPrevented).toBe(target === textarea())
   fireEvent.click(target)
 }
 
@@ -170,7 +171,7 @@ describe('InterpreterPage text input: start (GOTALK-6 5.8)', () => {
     expect(focusedDuringTap).toBe(textarea())
     expect(document.activeElement).toBe(textarea())
     expect(textarea()!.value).toBe('')
-    expect(editShield()).not.toBeNull()
+    expect(editingPage()).not.toBeNull()
   })
 
   it('starts with the recognized text when there is one (5.8-2)', async () => {
@@ -185,11 +186,11 @@ describe('InterpreterPage text input: start (GOTALK-6 5.8)', () => {
 })
 
 describe('InterpreterPage text input: confirm (GOTALK-6 5.8)', () => {
-  it('translates the typed text once when the shield is tapped (5.8-3)', async () => {
+  it('translates the typed text once when the screen outside the textarea is tapped (5.8-3)', async () => {
     renderPage()
     await startEdit()
     await type('駅はどこですか')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(translateCalls()).toHaveLength(1)
     const body = JSON.parse(String((translateCalls()[0][1] as RequestInit).body)) as { text: string; languages: { id: string }[] }
     expect(body.text).toBe('駅はどこですか')
@@ -201,7 +202,7 @@ describe('InterpreterPage text input: confirm (GOTALK-6 5.8)', () => {
     expect(historySources()).toEqual(['駅はどこですか'])
   })
 
-  it('does nothing but confirm when the shield over the flag, title or speak button is tapped (5.8-4)', async () => {
+  it('does nothing but confirm when the position of the flag, title or speak button is tapped (5.8-4)', async () => {
     const { onBack } = renderPage()
     // 国旗の上：確定して訳すが、録音は始まらない
     await startEdit()
@@ -210,19 +211,19 @@ describe('InterpreterPage text input: confirm (GOTALK-6 5.8)', () => {
     expect(translateCalls()).toHaveLength(1)
     expect(gum.calls).toHaveLength(0)
     expect(recorders.instances).toHaveLength(0)
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     // 題名の上：戻らない（同じ文字なので訳さない）
     await startEdit()
     await tap(screen.getByRole('button', { name: 'トップ画面へ戻る' }))
     expect(onBack).not.toHaveBeenCalled()
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     // 読み上げのボタンの上：読み上げない
     await startEdit()
     await tap(screen.getByRole('button', { name: '発声する' }))
     expect(ttsCalls()).toHaveLength(0)
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     expect(translateCalls()).toHaveLength(1)
-    // 確定の後は覆いがないので、国旗をタップすると録音が始まる
+    // 編集が終わった後なので、国旗をタップすると録音が始まる
     await tap(flagButton(ja))
     expect(gum.calls).toHaveLength(1)
     expect(document.querySelector('.recording-overlay')).not.toBeNull()
@@ -232,12 +233,12 @@ describe('InterpreterPage text input: confirm (GOTALK-6 5.8)', () => {
     renderPage()
     await startEdit()
     await type('   ')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(textarea()).toBeNull()
     expect(translateCalls()).toHaveLength(0)
     await reachReadyByRecording()
     await startEdit()
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(textarea()).toBeNull()
     expect(translateCalls()).toHaveLength(0)
   })
@@ -266,7 +267,7 @@ describe('InterpreterPage text input: confirm (GOTALK-6 5.8)', () => {
     await type('別の文')
     await act(async () => { fireEvent.keyDown(textarea()!, { key: 'Escape' }) })
     expect(textarea()).toBeNull()
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     expect(translateCalls()).toHaveLength(0)
     expect(sourceText()?.textContent).toBe('こんにちは')
   })
@@ -284,16 +285,33 @@ describe('InterpreterPage text input: confirm (GOTALK-6 5.8)', () => {
     renderPage()
     await startEdit()
     // 編集の間は、鉛筆のボタンをタップの対象から外す（タップは下の原文のカードに届く）
-    expect(editButton()).toHaveClass('source-card__edit--editing')
+    expect(editingPage()).toContainElement(editButton())
     expect(editButton()).toBeDisabled()
     // vitest は CSS を読み込まない（getComputedStyle では見られない）ので、CSS の規則を文字として確かめる
     const css = readFileSync('src/pages/InterpreterPage.css', 'utf8')
-    expect(css).toMatch(/\.source-card__edit--editing\s*\{[^}]*pointer-events:\s*none;/)
+    expect(css).toMatch(/\.interpreter-page--editing button\s*\{[^}]*pointer-events:\s*none;/)
     await type('駅はどこですか')
     await tap(sourceCard())
     expect(textarea()).toBeNull()
     expect(translateCalls()).toHaveLength(1)
-    expect(editButton()).not.toHaveClass('source-card__edit--editing')
+    expect(editingPage()).toBeNull()
+  })
+
+  // 透明な覆い（position: fixed）を textarea に重ねると、iPhone の Safari で長押ししてカーソルを動かせない
+  it('puts nothing over or under the textarea, and leaves its touches alone, while editing', async () => {
+    renderPage()
+    await reachReadyByRecording()
+    const before = document.body.querySelectorAll('*').length
+    await startEdit()
+    // 原文の <p> が textarea に替わるだけで、要素は増えない
+    expect(document.body.querySelectorAll('*')).toHaveLength(before)
+    expect(document.querySelector('.edit-confirm-shield')).toBeNull()
+    expect(fireEvent.mouseDown(textarea()!)).toBe(true)
+    expect(fireEvent.click(textarea()!)).toBe(true)
+    expect(textarea()).not.toBeNull()
+    // iPhone の Safari が、ただの文字や余白のタップでも click を出すようにする
+    const css = readFileSync('src/pages/InterpreterPage.css', 'utf8')
+    expect(css).toMatch(/\.interpreter-page--editing\s*\{[^}]*cursor:\s*pointer;/)
   })
 
   it('does not confirm when the textarea itself is tapped (5.8-10)', async () => {
@@ -326,7 +344,7 @@ describe('InterpreterPage text input: states (GOTALK-6 5.8)', () => {
     translateResponse = null
     await startEdit()
     await type('駅')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(translationText()).toContain('ただいま翻訳中です')
     expect(editButton()).toBeDisabled()
   })
@@ -336,7 +354,7 @@ describe('InterpreterPage text input: states (GOTALK-6 5.8)', () => {
     renderPage()
     await startEdit()
     await type('Bonjour')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(screen.getByRole('alert').textContent).toBe(getLocalizedMessage('language_unclear', 'ja', 'en'))
     expect(translationText()).toBe('')
     expect(editButton()).not.toBeDisabled()
@@ -349,9 +367,9 @@ describe('InterpreterPage text input: confirm without the focus (PR #37 UU1)', (
     await startEdit()
     await type('駅はどこですか')
     loseFocusWithoutBlur()
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(textarea()).toBeNull()
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     expect(translateCalls()).toHaveLength(1)
     expect(translationText()).toBe('訳:駅はどこですか')
   })
@@ -360,9 +378,9 @@ describe('InterpreterPage text input: confirm without the focus (PR #37 UU1)', (
     renderPage()
     await startEdit()
     loseFocusWithoutBlur()
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(textarea()).toBeNull()
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     expect(translateCalls()).toHaveLength(0)
   })
 
@@ -373,7 +391,7 @@ describe('InterpreterPage text input: confirm without the focus (PR #37 UU1)', (
     loseFocusWithoutBlur()
     await tap(sourceCard())
     expect(textarea()).toBeNull()
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     expect(translateCalls()).toHaveLength(1)
   })
 
@@ -383,7 +401,7 @@ describe('InterpreterPage text input: confirm without the focus (PR #37 UU1)', (
     expect(document.activeElement).toBe(textarea())
     const blur = vi.spyOn(textarea()!, 'blur')
     await type('駅はどこですか')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(blur).toHaveBeenCalledTimes(1)
     expect(textarea()).toBeNull()
     expect(translateCalls()).toHaveLength(1)
@@ -398,14 +416,14 @@ describe('InterpreterPage text input: interruptions (PR #37 UU2)', () => {
     await act(async () => { setVisibility('hidden') })
     await act(async () => { setVisibility('visible') })
     expect(textarea()).not.toBeNull()
-    expect(editShield()).not.toBeNull()
+    expect(editingPage()).not.toBeNull()
     expect(translateCalls()).toHaveLength(0)
     // もう一度打てる
     await type('駅はどこですか')
     expect(textarea()!.value).toBe('駅はどこですか')
-    // 戻った後にフォーカスがなくても、覆いのタップで確定する
+    // 戻った後にフォーカスがなくても、画面のタップで確定する
     loseFocusWithoutBlur()
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(textarea()).toBeNull()
     expect(translateCalls()).toHaveLength(1)
     expect(translationText()).toBe('訳:駅はどこですか')
@@ -417,10 +435,10 @@ describe('InterpreterPage text input: interruptions (PR #37 UU2)', () => {
     await type('駅はどこですか')
     await act(async () => { firePageTransition('pagehide', true) })
     expect(textarea()).toBeNull()
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     await act(async () => { firePageTransition('pageshow', true) })
     expect(textarea()).toBeNull()
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     expect(translateCalls()).toHaveLength(0)
     expect(sourceText()?.textContent).toBe('')
     expect(editButton()).not.toBeDisabled()
@@ -433,7 +451,7 @@ describe('InterpreterPage text input: interruptions (PR #37 UU2)', () => {
     // pagehide が来ないまま bfcache から戻った場合の守り
     await act(async () => { firePageTransition('pageshow', true) })
     expect(textarea()).toBeNull()
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     expect(translateCalls()).toHaveLength(0)
   })
 
@@ -443,7 +461,7 @@ describe('InterpreterPage text input: interruptions (PR #37 UU2)', () => {
     await type('駅はどこですか')
     await act(async () => { unmount() })
     expect(document.querySelector('.source-card__textarea')).toBeNull()
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     expect(translateCalls()).toHaveLength(0)
   })
 
@@ -461,7 +479,7 @@ describe('InterpreterPage text input: interruptions (PR #37 UU2)', () => {
     expect(speakButton).not.toHaveClass('speak-icon-button--speaking')
     expect(speakButton).not.toBeDisabled()
     expect(textarea()).not.toBeNull()
-    expect(editShield()).not.toBeNull()
+    expect(editingPage()).not.toBeNull()
     expect(textarea()!.value).toBe('こんにちは')
   })
 })
@@ -480,7 +498,7 @@ describe('InterpreterPage text input: a late blur after the cancel (PR #37 UU5)'
     await act(async () => { firePageTransition('pagehide', true) })
     window.removeEventListener('pagehide', lateBlur)
     expect(textarea()).toBeNull()
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     expect(translateCalls()).toHaveLength(0)
     expect(sourceText()?.textContent).toBe('こんにちは')
     expect(translationText()).toBe('Hello')
@@ -496,7 +514,7 @@ describe('InterpreterPage text input: a late blur after the cancel (PR #37 UU5)'
     await act(async () => { firePageTransition('pageshow', true) })
     window.removeEventListener('pageshow', lateBlur)
     expect(textarea()).toBeNull()
-    expect(editShield()).toBeNull()
+    expect(editingPage()).toBeNull()
     expect(translateCalls()).toHaveLength(0)
     expect(sourceText()?.textContent).toBe('')
   })
@@ -544,7 +562,7 @@ describe('InterpreterPage text input: the previous translation is not left with 
     expect(translationText()).toBe('Hello')
     await startEdit()
     await type('駅はどこですか')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     // 応答が届く前（processing）に、前の翻訳、逆翻訳、読み上げのボタンが消えている
     expect(sourceText()?.textContent).toBe('駅はどこですか')
     expect(translationText()).toContain('ただいま翻訳中です')
@@ -585,7 +603,7 @@ describe('InterpreterPage text input: the previous translation is not left with 
     await reachReadyByRecording()
     await startEdit()
     await type('駅はどこですか')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(translateCalls()).toHaveLength(1)
     expect(screen.getByRole('alert').textContent).toBe(getLocalizedMessage(messageKey, 'ja', 'en'))
     expect(sourceText()?.textContent).toBe('駅はどこですか')
@@ -602,7 +620,7 @@ describe('InterpreterPage text input: the previous translation is not left with 
     await reachReadyByRecording()
     await startEdit()
     await type('駅はどこですか')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(translationText()).toBe('訳:駅はどこですか')
     expect(screen.getByText('逆:駅はどこですか')).toBeInTheDocument()
     expect(speakButton()).not.toBeDisabled()
@@ -617,7 +635,7 @@ describe('InterpreterPage text input: retranslating the same source after a fail
   async function confirmAgainUnchanged() {
     await startEdit()
     expect(textarea()!.value).toBe('駅はどこですか')
-    await tap(editShield()!)
+    await tap(editingPage()!)
   }
 
   function expectSuccess() {
@@ -637,7 +655,7 @@ describe('InterpreterPage text input: retranslating the same source after a fail
     await reachReadyByRecording()
     await startEdit()
     await type('駅はどこですか')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(translateCalls()).toHaveLength(1)
     expect(lastStatus()).toBe('status:idle')
     translateResponse = translateOk
@@ -671,7 +689,7 @@ describe('InterpreterPage text input: retranslating the same source after a fail
     renderPage()
     await startEdit()
     await type('駅はどこですか')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(translateCalls()).toHaveLength(1)
     expect(screen.getByRole('alert').textContent).toBe(getLocalizedMessage('language_unclear', 'ja', 'en'))
     translateResponse = translateOk
@@ -684,7 +702,7 @@ describe('InterpreterPage text input: retranslating the same source after a fail
     renderPage()
     await startEdit()
     await type('駅はどこですか')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(translateCalls()).toHaveLength(1)
     await confirmAgainUnchanged()
     expect(translateCalls()).toHaveLength(1)
@@ -704,7 +722,7 @@ describe('InterpreterPage text input: confirming the unchanged source while spea
     // 原文を変えずに確定する
     await startEdit()
     expect(textarea()!.value).toBe('こんにちは')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(textarea()).toBeNull()
     expect(translateCalls()).toHaveLength(0)
     expect(source.stop).not.toHaveBeenCalled()
@@ -730,7 +748,7 @@ describe('InterpreterPage text input: retranslating the spoken source after /api
     // 原文を変えずに確定する
     await startEdit()
     expect(textarea()!.value).toBe('こんにちは')
-    await tap(editShield()!)
+    await tap(editingPage()!)
     expect(translateCalls()).toHaveLength(1)
     const body = JSON.parse(String((translateCalls()[0][1] as RequestInit).body)) as { text: string }
     expect(body.text).toBe('こんにちは')

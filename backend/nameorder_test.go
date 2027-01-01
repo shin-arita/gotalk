@@ -80,7 +80,7 @@ func TestTranslateHandler_NameOrderRuleInThePrompts(t *testing.T) {
 		{"わたしのなまえはありたしんです", "ja", "en", nameOrderSwap, nameOrderBack},
 		{"my name is shin arita", "en", "ja", nameOrderKeep, nameOrderKeep},
 	} {
-		mock := newRecordingMock(t, openAITextResponse(`{"sourceLanguage":"`+tc.source+`","targetLanguage":"`+tc.target+`","translatedText":"x"}`), openAITextResponse("y"))
+		mock := newRecordingMock(t, openAITextResponse(`{"sourceLanguage":"`+tc.source+`","targetLanguage":"`+tc.target+`","translatedText":"x"}`), openAITextResponse("back"))
 		req := httptest.NewRequest(http.MethodPost, "/api/translate", strings.NewReader(`{"text":"`+tc.text+`","languages":[{"id":"ja","label":"Japanese"},{"id":"en","label":"English"}]}`))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()

@@ -1098,7 +1098,7 @@ func TestTranslateHandler_PlaceholderTextFailsValidation(t *testing.T) {
 					result := `{"sourceLanguage":"ja","targetLanguage":"en","translatedText":"Go to Hakata."}`
 					return fakeHTTPResponse(http.StatusOK, openAITextResponse(result)), nil
 				}
-				return fakeHTTPResponse(http.StatusOK, openAITextResponse("博多に行く。")), nil
+				return fakeHTTPResponse(http.StatusOK, openAITextResponse("博多へ行ってください。")), nil
 			})
 			body, _ := json.Marshal(map[string]any{
 				"text":      in,

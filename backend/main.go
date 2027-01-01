@@ -482,7 +482,7 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 		debugLog("OpenAI 翻訳 生レスポンス: %q", translated)
 		debugLog("プレースホルダ復元後 翻訳結果: %q", translated)
 		debugLog("バックトランスレーション入力: %q", translated)
-		bt, err := callOpenAI(ctx, apiKey, model, backTranslatePrompt(srcLang, tgtLang, translated))
+		translated, bt, err := backTranslateWhole(ctx, apiKey, model, srcLang, tgtLang, transcribedText, translated)
 		if err != nil {
 			log.Printf("OpenAI back-translation error: %v", err)
 			writeUpstreamError(w, ctx, endpoint, err, "translation failed")
@@ -518,6 +518,7 @@ func translatePrompt(src, tgt LangInfo, text string) string {
 			"Translate the following %s text into %s (%s).\n"+
 			"Return ONLY the translated text. No JSON, no markdown, no explanation.\n\n"+
 			"Rules:\n"+
+			"- "+wholeTextRule+"\n"+
 			"- STRICT: Translate the input text exactly as written. Do NOT fix typos, garbled text, or apparent speech recognition mistakes.\n"+
 			"- NEVER generate proper nouns (names, places, etc.) not explicitly present in the input.\n"+
 			"- If the input is unnatural or garbled, translate it as-is without attempting to repair it.\n"+
@@ -691,6 +692,7 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 				"   - If no (the text is in a different language or unrecognisable), set sourceLanguage to \"unknown\" and leave the other fields empty.\n"+
 				"2. If sourceLanguage is known, translate the input to the other candidate language. Assign to translatedText.\n\n"+
 				"Rules:\n"+
+				"- "+wholeTextRule+"\n"+
 				"- STRICT: Translate the input text exactly as written. Do NOT fix typos, garbled text, or apparent speech recognition mistakes.\n"+
 				"- NEVER generate proper nouns (names, places, etc.) not explicitly present in the input. Example: 'でありか新' must NOT become 'Arida Shin' — translate those exact characters as-is.\n"+
 				"- If the input is unnatural or garbled, translate it as-is without attempting to repair it.\n"+
@@ -743,7 +745,7 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 		debugLog("プレースホルダ復元後 翻訳結果: %q", dr.TranslatedText)
 		// Back-translate
 		debugLog("バックトランスレーション入力: %q", dr.TranslatedText)
-		bt, err := callOpenAI(ctx, apiKey, model, backTranslatePrompt(srcLang, tgtLang, dr.TranslatedText))
+		translated, bt, err := backTranslateWhole(ctx, apiKey, model, srcLang, tgtLang, req.Text, dr.TranslatedText)
 		if err != nil {
 			log.Printf("OpenAI back-translation error: %v", err)
 			writeUpstreamError(w, ctx, endpoint, err, "translation failed")
@@ -752,7 +754,7 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 		debugLog("バックトランスレーション 生レスポンス: %q", bt)
 		debugLog("プレースホルダ復元後 バックトランスレーション: %q", bt)
 
-		translatedText = dr.TranslatedText
+		translatedText = translated
 		translatedText = stripOuterQuotes(translatedText)
 		backTranslation = bt
 		backTranslation = stripOuterQuotes(backTranslation)
