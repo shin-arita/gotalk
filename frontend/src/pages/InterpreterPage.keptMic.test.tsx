@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react'
 import InterpreterPage from './InterpreterPage'
 import { MIN_INTERPRET_AUDIO_BYTES } from '../api'
-import { KEPT_MIC_IDLE_MS, resetKeptMicForTest } from '../audio/keptMic'
+import { KEPT_MIC_IDLE_MS, peekLive, resetKeptMicForTest } from '../audio/keptMic'
 import { LANGUAGES } from '../languages'
 import { getLocalizedMessage } from '../messages'
 import type { MessageKey } from '../messages'
@@ -549,6 +549,44 @@ describe('InterpreterPage closes the microphone for typing', () => {
     await act(async () => { fireEvent.keyDown(screen.getByRole('textbox', { name: '原文を編集' }), { key: 'Escape' }) })
     await startRecording()
     expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
+  })
+
+  // 話した文を鉛筆のボタンで直して訳し直す流れ。直した後も、読み上げの後も閉じたままで、次に話すときだけ開き直す
+  it('stays closed while the spoken text is corrected, translated again, and read aloud, and opens for the next recording', async () => {
+    setupUserAgent(IPHONE_UA, 5)
+    fetchMock.mockImplementation(async (url: unknown) => {
+      if (String(url) === '/api/tts') return makeTtsOkResponse()
+      if (String(url) !== '/api/translate') return interpretResponse()
+      return { ok: true, status: 200, json: () => Promise.resolve({ translatedText: 'やあ', backTranslation: '(Hi)', sourceLanguage: 'en', targetLanguage: 'ja' }) } as unknown as Response
+    })
+    renderPage()
+    await recordAndTranslate()
+    const expectClosed = () => {
+      expect(streams[0].tracks[0].stop).toHaveBeenCalledTimes(1)
+      expect(peekLive()).toBeNull()
+      expect(gum.getUserMedia).toHaveBeenCalledTimes(1)
+    }
+
+    await openEditor()
+    const textarea = screen.getByRole('textbox', { name: '原文を編集' })
+    expect(textarea).toHaveValue('Hello')
+    expectClosed()
+    fireEvent.change(textarea, { target: { value: 'Hi' } })
+    await act(async () => { fireEvent.keyDown(textarea, { key: 'Enter' }) })
+    await waitFor(() => expect(document.querySelector('.translation-card__text')?.textContent).toBe('やあ'))
+    expectClosed()
+    await speakToEnd()
+    expectClosed()
+
+    // もう一度直すのを始めて、やめる
+    await openEditor()
+    await act(async () => { fireEvent.keyDown(screen.getByRole('textbox', { name: '原文を編集' }), { key: 'Escape' }) })
+    expectClosed()
+
+    await recordAndTranslate()
+    expect(gum.getUserMedia).toHaveBeenCalledTimes(2)
+    expect(streams[1].tracks[0].stop).not.toHaveBeenCalled()
+    expect(interpretCalls()).toHaveLength(2)
   })
 
   it('does not close while reading aloud, and closes after the reading when typing started during it', async () => {
