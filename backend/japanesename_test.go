@@ -83,6 +83,7 @@ func TestExtractLatinFullNames(t *testing.T) {
 		{"Taro, Tanaka", "", ""},
 		{"Does this train go to Shin Osaka or Shin Yokohama?", "", ""},
 		{"Take Ueno Exit. Go Ono. To Osaka! Do Kyoto and Nara.", "", ""},
+		{"Take the Hikari Osaka train. The Aoi Matsuri is in May.", "", ""},
 		{"Is Minami Ota far? One Mai Tai, please. I drive a Toyota Suzuki.", "", ""},
 		{"call taro tanaka", "", ""},
 		{"I am taro suzuki", "I am スズキ タロウ", "I am Suzuki Taro"},
@@ -159,5 +160,24 @@ func TestEnglishToVietnamese_FamilyNameFirst(t *testing.T) {
 	rec := postJSON(translateHandler, "/api/translate", `{"text":"My name is Shin Arita.","languages":[{"id":"vi"},{"id":"en"}]}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"translatedText":"Tên tôi là Arita Shin."`) || len(mock.inputs) != 2 {
 		t.Errorf("status=%d calls=%d body=%s", rec.Code, len(mock.inputs), rec.Body.String())
+	}
+}
+
+// A text that is not plainly English goes to OpenAI as it is, which determines its language.
+func TestLatinNameInAnotherLanguage(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	for _, text := range []string{"Je connais Taro Tanaka.", "Ich bin Taro Tanaka.", "Me llamo Taro Tanaka.", "Mi chiamo Taro Tanaka."} {
+		mock := newRecordingMock(t, openAITextResponse(`{"sourceLanguage":"unknown","targetLanguage":"","translatedText":""}`))
+		rec := postJSON(translateHandler, "/api/translate", `{"text":"`+text+`","languages":[{"id":"ja"},{"id":"en"}]}`)
+		assertErrorCode(t, rec, http.StatusUnprocessableEntity, codeLanguageMismatch)
+		if len(mock.inputs) != 1 || !strings.Contains(mock.inputs[0].Input, text) {
+			t.Errorf("%s: calls=%d", text, len(mock.inputs))
+		}
+	}
+	// only the name: no placeholder, but the order is put right
+	newRecordingMock(t, openAITextResponse(`{"sourceLanguage":"en","targetLanguage":"ja","translatedText":"タロウ・タナカ"}`), openAITextResponse("Taro Tanaka"))
+	rec := postJSON(translateHandler, "/api/translate", `{"text":"Taro Tanaka","languages":[{"id":"ja"},{"id":"en"}]}`)
+	if !strings.Contains(rec.Body.String(), `"translatedText":"タナカ タロウ"`) {
+		t.Errorf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

@@ -627,8 +627,9 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 	// An English name is protected only when it stays as it was said (see interpretHandler).
 	useProtection := (jaInCandidates && hasJaChars) || (givenNameFirst[lang0.ID] && givenNameFirst[lang1.ID] && hasIntroPatterns(req.Text))
 	extract := extractAllProperNouns
-	// A Japanese full name (Taro Tanaka) in an English text gets a placeholder too, when the other
-	// language is not written in Latin letters, so that the text can only be English.
+	// A Japanese full name (Taro Tanaka) in an English text gets a placeholder too, when the text is plainly
+	// English and the other language is not written in Latin letters. OpenAI determines the language of any
+	// other text, which may be neither of the two.
 	tgtOfEnglish := ""
 	if lang0.ID == "en" {
 		tgtOfEnglish = lang1.ID
@@ -636,7 +637,7 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 		tgtOfEnglish = lang0.ID
 	}
 	latinNames := tgtOfEnglish != "" && tgtOfEnglish != "vi" && !givenNameFirst[tgtOfEnglish] &&
-		onlyLatinLetters(req.Text) && len(latinFullNames(req.Text)) > 0
+		isPlainlyEnglish(req.Text) && len(latinFullNames(req.Text)) > 0
 	if latinNames {
 		useProtection = true
 		extract = func(text string) ([]propNounEntry, error) {

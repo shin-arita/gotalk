@@ -132,8 +132,9 @@ var (
 	unsureGivenNames = wordSet("a ai an bi bin china den do gen gin go hi hide ho iso kenya kin mane mayo mine ni ran ri rio rise sake so soho son suzuki take tan to token toyota unto " +
 		"ana anna dan ema erika joan jon kai karen ken mari maria marie marina mario maya mimi moe naomi noa nora sara sue " +
 		"higashi kami kita minami moto naka nishi shimo")
-	// unsureFamilyNames are English words that are readings of family names too (and Mai Tai).
-	unsureFamilyNames = wordSet("ago aka arise era go i mega mine mo ni no nose note o one sake semi so soda sue take tai to tone wake yoga")
+	// unsureFamilyNames are English words that are readings of family names too, and the ends of other
+	// proper nouns (Hikari Osaka, Aoi Matsuri, Mai Tai).
+	unsureFamilyNames = wordSet("ago aka arise era go i matsuri mega mine mo nara ni no nose note o one osaka sake semi so soda sue take tai to tone wake yama yoga")
 	// shinPlaces are the places that stations such as Shin Osaka are named after.
 	shinPlaces = wordSet("akitsu aomori fuji hakodate hanamaki imamiya iwakuni kawasaki kiba kobe koiwa kurashiki matsudo minamata nagoya nakano okubo onomichi osaka sapporo shimonoseki shirakawa takaoka tamana tosu toyama urayasu yamaguchi yatsushiro yokohama")
 )
@@ -249,9 +250,14 @@ func extractLatinFullNames(text, srcID, tgtID string) []propNounEntry {
 	return entries
 }
 
-// onlyLatinLetters reports whether all letters in text are Latin ones.
-func onlyLatinLetters(text string) bool {
-	return !strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) })
+// englishWordsRe finds words that are English and not French, Spanish, German and so on.
+var englishWordsRe = regexp.MustCompile(`(?i)\b(the|my|have|has|please|with|you|your|this|that|these|are|and|from|where|who|would|could|should|know|call|waiting|looking|i\s*['’]\s*m|i (am|was|met|need|want|will|see|think|work|live|like))\b`)
+
+// isPlainlyEnglish reports whether the text is English without asking OpenAI: all letters are Latin ones,
+// and one of the words is an English one.
+func isPlainlyEnglish(text string) bool {
+	otherLetter := func(r rune) bool { return unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) }
+	return !strings.ContainsFunc(text, otherLetter) && englishWordsRe.MatchString(text)
 }
 
 // familyNameFirst puts the family name first in translated, for each Japanese full name that the
