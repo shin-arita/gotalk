@@ -2,9 +2,10 @@ package main
 
 import "github.com/ikawaha/kagome/v2/tokenizer"
 
-// The order of a person's name (docs/proper-noun-protection.md 11). A Japanese full name, said family
-// name first, follows the order of the target language. Every other name keeps the order it was said
-// in, and so does a Japanese name whose family name cannot be told from its given name.
+// The order of a person's name (docs/proper-noun-protection.md 11). A Japanese full name follows the
+// order of the target language: 田中太郎 is Taro Tanaka in English, and Shin Arita is アリタ シン in
+// Japanese. Every other name keeps the order it was said in, and so does a Japanese name whose family
+// name cannot be told from its given name.
 
 // givenNameFirst has the supported languages that put the given name first.
 var givenNameFirst = map[string]bool{"en": true, "th": true}
@@ -13,6 +14,12 @@ const (
 	nameOrderKeep = "Keep the parts of a person's name in the same order as in the input. Do NOT swap the family name and the given name."
 	nameOrderSwap = "A Japanese person's full name is said family name first. Write it given name first (example: 田中太郎 → Taro Tanaka). " +
 		"If you cannot tell which part is the family name, or the name is not a Japanese one, keep the order of the input."
+	// nameOrderJapanese is for translating into Japanese. A foreign name is never swapped.
+	nameOrderJapanese = "If a person's name is clearly a Japanese one (the family name and the given name are both Japanese), write the family name first, with a space between them (example: Shin Arita → アリタ シン). " +
+		"Keep the parts of any other name in the same order as in the input, also when only one part is Japanese or you are not sure (examples: Michael Jackson → マイケル・ジャクソン, Emily Tanaka → エミリー・タナカ)."
+	// nameOrderJapaneseBack undoes nameOrderJapanese in a language that puts the given name first.
+	nameOrderJapaneseBack = "A Japanese person's full name is written family name first, with a space between the parts. Write it given name first (example: アリタ シン → Shin Arita). " +
+		"Keep the order of any other name (example: マイケル・ジャクソン → Michael Jackson)."
 	nameOrderBack = "Write a Japanese person's full name family name first (example: Taro Tanaka → 田中太郎). Keep the order of any other name."
 )
 
@@ -20,6 +27,9 @@ const (
 func nameOrderRule(srcID, tgtID string) string {
 	if srcID == "ja" && givenNameFirst[tgtID] {
 		return nameOrderSwap
+	}
+	if tgtID == "ja" {
+		return nameOrderJapanese
 	}
 	return nameOrderKeep
 }
@@ -29,21 +39,29 @@ func backNameOrderRule(srcID, tgtID string) string {
 	if srcID == "ja" && givenNameFirst[tgtID] {
 		return nameOrderBack
 	}
+	if tgtID == "ja" && givenNameFirst[srcID] {
+		return nameOrderJapaneseBack
+	}
 	return nameOrderKeep
 }
 
 // pairNameOrderRule is the rule when OpenAI determines which of the two languages is the source.
 func pairNameOrderRule(a, b string) string {
-	if nameOrderRule(a, b) == nameOrderSwap || nameOrderRule(b, a) == nameOrderSwap {
-		return "When the source language is ja: " + nameOrderSwap + " When it is another language: " + nameOrderKeep
+	other := a
+	switch "ja" {
+	case a:
+		other = b
+	case b:
+	default:
+		return nameOrderKeep
 	}
-	return nameOrderKeep
+	return "When the source language is ja: " + nameOrderRule("ja", other) + " When the target language is ja: " + nameOrderJapanese
 }
 
 const (
 	properNounRule = "Proper nouns that DO appear in the input must NOT be semantically translated; keep the original form or romanize phonetically."
 	// nameInJapanese makes a name readable, and readable aloud, to a Japanese listener.
-	nameInJapanese = "Exception, when the target language is ja: write a person's name in katakana as it is pronounced, with ・ between its parts, and translate the rest of the sentence as usual (example: My name is Michael Jackson → 私の名前はマイケル・ジャクソンです). " +
+	nameInJapanese = "Exception, when the target language is ja: write a person's name in katakana as it is pronounced, with ・ between the parts of a foreign name, and translate the rest of the sentence as usual (example: My name is Michael Jackson → 私の名前はマイケル・ジャクソンです). " +
 		"Keep a name written in Chinese characters as it is, and never guess the Chinese characters of a name. This is only for people: keep the usual form of company, brand and product names."
 )
 

@@ -55,7 +55,9 @@ func TestNameOrderRules(t *testing.T) {
 	for _, tc := range []struct{ src, tgt, rule, back string }{
 		{"ja", "en", nameOrderSwap, nameOrderBack}, {"ja", "th", nameOrderSwap, nameOrderBack},
 		{"ja", "ko", nameOrderKeep, nameOrderKeep}, {"ja", "vi", nameOrderKeep, nameOrderKeep},
-		{"en", "ja", nameOrderKeep, nameOrderKeep}, {"en", "ko", nameOrderKeep, nameOrderKeep},
+		{"en", "ja", nameOrderJapanese, nameOrderJapaneseBack}, {"th", "ja", nameOrderJapanese, nameOrderJapaneseBack},
+		{"ko", "ja", nameOrderJapanese, nameOrderKeep}, {"zh-CN", "ja", nameOrderJapanese, nameOrderKeep},
+		{"en", "ko", nameOrderKeep, nameOrderKeep}, {"en", "th", nameOrderKeep, nameOrderKeep},
 		{"zh-CN", "en", nameOrderKeep, nameOrderKeep},
 	} {
 		src, _ := lookupLanguage(tc.src)
@@ -66,9 +68,39 @@ func TestNameOrderRules(t *testing.T) {
 		if p := backTranslatePrompt(src, tgt, "x"); !strings.Contains(p, tc.back) {
 			t.Errorf("%s → %s, back: %s", tc.src, tc.tgt, p)
 		}
-		pair := photoPrompt(src, tgt)
-		if strings.Contains(pair, nameOrderSwap) != (tc.rule == nameOrderSwap || tc.src == "en" && tc.tgt == "ja") || !strings.Contains(pair, nameOrderKeep) {
-			t.Errorf("%s and %s: %s", tc.src, tc.tgt, pair)
+		// A pair gets the rule of each direction, whatever the order of the two languages.
+		for _, pair := range []string{photoPrompt(src, tgt), photoPrompt(tgt, src)} {
+			for _, rule := range []string{nameOrderSwap, nameOrderKeep, nameOrderJapanese} {
+				if want := rule == nameOrderRule(tc.src, tc.tgt) || rule == nameOrderRule(tc.tgt, tc.src); strings.Contains(pair, rule) != want {
+					t.Errorf("%s and %s: rule %q, want %v: %s", tc.src, tc.tgt, rule, want, pair)
+				}
+			}
+		}
+	}
+}
+
+// The family name goes first only in Japanese: アリタ シン once came out in Korean and Thai too. And no
+// foreign name is given as an example to swap.
+func TestNameOrderJapanese_OnlyIntoJapanese(t *testing.T) {
+	langs := []string{"ja", "en", "zh-CN", "zh-TW", "ko", "th", "vi"}
+	for _, s := range langs {
+		for _, d := range langs {
+			if s == d {
+				continue
+			}
+			src, _ := lookupLanguage(s)
+			tgt, _ := lookupLanguage(d)
+			if p := translatePrompt(src, tgt, "x"); strings.Contains(p, nameOrderJapanese) != (d == "ja") || strings.Contains(p, "アリタ") != (d == "ja") {
+				t.Errorf("%s → %s: %s", s, d, p)
+			}
+			if p := photoPrompt(src, tgt); strings.Contains(p, nameOrderJapanese) != (s == "ja" || d == "ja") {
+				t.Errorf("photo, %s and %s: %s", s, d, p)
+			}
+		}
+	}
+	for _, want := range []string{"Michael Jackson → マイケル・ジャクソン", "Emily Tanaka → エミリー・タナカ", "you are not sure"} {
+		if !strings.Contains(nameOrderJapanese, want) {
+			t.Errorf("the rule does not have %q", want)
 		}
 	}
 }
@@ -78,7 +110,7 @@ func TestTranslateHandler_NameOrderRuleInThePrompts(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	for _, tc := range []struct{ text, source, target, rule, back string }{
 		{"わたしのなまえはありたしんです", "ja", "en", nameOrderSwap, nameOrderBack},
-		{"my name is shin arita", "en", "ja", nameOrderKeep, nameOrderKeep},
+		{"my name is shin arita", "en", "ja", nameOrderJapanese, nameOrderJapaneseBack},
 	} {
 		mock := newRecordingMock(t, openAITextResponse(`{"sourceLanguage":"`+tc.source+`","targetLanguage":"`+tc.target+`","translatedText":"x"}`), openAITextResponse("back"))
 		req := httptest.NewRequest(http.MethodPost, "/api/translate", strings.NewReader(`{"text":"`+tc.text+`","languages":[{"id":"ja","label":"Japanese"},{"id":"en","label":"English"}]}`))
