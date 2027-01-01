@@ -261,7 +261,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
       if (statusRef.current === 'recording' && amplitude >= VOICE_LEVEL_MIN && !shouldUseRecognition()) keepTextFlowing()
     },
     onTimeLimit: () => stopRecording(),
-    onRecordingStopped: (blob) => handleRecordingStopped(blob),
+    onRecordingStopped: (blob, micMuted) => handleRecordingStopped(blob, micMuted),
     onRecorderError: () => handleRecorderError(),
     isRecordingStatus: () => statusRef.current === 'recording',
   })
@@ -335,7 +335,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
     controller?.abort()
   }
 
-  const callInterpretApi = async (audioBlob: Blob) => {
+  const callInterpretApi = async (audioBlob: Blob, micMuted: boolean) => {
     changeStatus('processing')
     setErrorMessage('')
 
@@ -392,7 +392,9 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
     } catch (e) {
       // 止めた問い合わせ（pagehide、戻る、外れる）の失敗は、画面に反映しない
       if (!isActiveRequest(id)) return
-      showMessage(messageKeyForError('/api/interpret', e))
+      // マイクの許可を切られて無音だったときは、文字起こしの失敗（generic_error）ではなく、許可の戻し方を案内する
+      const key = messageKeyForError('/api/interpret', e)
+      showMessage(micMuted && key === 'generic_error' ? 'microphone_denied' : key)
       changeStatus('idle')
     } finally {
       clearTimeout(timer)
@@ -612,7 +614,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
 
   // 利用者の停止で、録音の最後のデータがそろった後に呼ばれる。ここで初めて processing に進み、Backend に送る。
   // 音声認識の文字がなく、録音のデータがほとんどないときは送らない（docs/speech-flow.md の「マイクの音が来ないときの検出」）
-  const handleRecordingStopped = (blob: Blob) => {
+  const handleRecordingStopped = (blob: Blob, micMuted: boolean) => {
     resetTextFlow()
     if (statusRef.current !== 'stopping') return
     const startedAt = recordingStartedAtRef.current
@@ -624,7 +626,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
       if (durationMs >= 1000) {
         // 1 秒以上録音したのに中身がない：マイクの音が来ていない
         audioSession.logEvent(`no_audio_detected:bytes=${blob.size},ms=${durationMs}`)
-        showMessage('microphone_no_audio')
+        showMessage(micMuted ? 'microphone_denied' : 'microphone_no_audio')
       } else {
         // 押してすぐ止めた
         showMessage('recording_failed')
@@ -633,7 +635,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
       return
     }
     setRecordingFlagIndex(null)
-    void callInterpretApi(blob)
+    void callInterpretApi(blob, micMuted)
   }
 
   const stopRecording = () => {

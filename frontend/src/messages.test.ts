@@ -165,6 +165,7 @@ describe('getLocalizedMessage', () => {
       ['timeout',                '処理に時間がかかっています\nもう一度お試しください'],
       ['tts_too_long',           'この翻訳は長すぎます\n読み上げは500文字までです'],
       ['recording_too_long',     '録音が長すぎます\n短く区切って話してください'],
+      ['microphone_denied',      'マイクへのアクセスが許可されていません\nアドレスの左のマークかスマホの設定でマイクを許可してください'],
       ['generic_error',          'エラーが発生しました\nもう一度お試しください'],
       ['language_unclear',       '言語を聞き取れませんでした\nもう一度お話しください'],
       ['request_timeout',        'うまく翻訳できませんでした\nもう一度お願いします'],

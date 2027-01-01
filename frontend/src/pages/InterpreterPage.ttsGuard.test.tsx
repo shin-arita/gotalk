@@ -28,7 +28,7 @@ vi.mock('../hooks/useKeptAudioSession', async (importOriginal) => {
         fake.session = {
           ...real,
           start: vi.fn(async () => { fake.active = true; fake.callbacks?.onRecordingStarted() }),
-          stop: vi.fn(() => { fake.active = false; fake.callbacks?.onRecordingStopped(new Blob(['a'.repeat(MIN_INTERPRET_AUDIO_BYTES)])) }),
+          stop: vi.fn(() => { fake.active = false; fake.callbacks?.onRecordingStopped(new Blob(['a'.repeat(MIN_INTERPRET_AUDIO_BYTES)]), false) }),
           abort: vi.fn(async () => {
             await Promise.resolve()
             fake.active = false

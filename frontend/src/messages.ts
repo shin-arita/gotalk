@@ -107,15 +107,15 @@ export const MESSAGES: Record<MessageKey, Record<string, string>> = {
     'th':    'การบันทึกเสียงยาวเกินไป กรุณาพูดเป็นช่วงสั้น ๆ',
     'vi':    'Bản ghi âm quá dài. Vui lòng nói ngắn gọn từng đoạn.',
   },
-  // マイクを使えない場合（getUserMedia の失敗など）
+  // マイクを使えない場合（getUserMedia の失敗、録音の途中でマイクの許可を切られたとき）。戻し方も案内する
   microphone_denied: {
-    'ja':    'マイクへのアクセスが許可されていません',
-    'en':    'Microphone access is not allowed.',
-    'zh-CN': '未允许访问麦克风。',
-    'zh-TW': '未允許存取麥克風。',
-    'ko':    '마이크 접근이 허용되지 않았습니다.',
-    'th':    'ไม่ได้รับอนุญาตให้เข้าถึงไมโครโฟน',
-    'vi':    'Chưa cho phép truy cập micrô.',
+    'ja':    'マイクへのアクセスが許可されていません\nアドレスの左のマークかスマホの設定でマイクを許可してください',
+    'en':    'Microphone access is not allowed. Please allow it from the icon to the left of the address or in your device settings.',
+    'zh-CN': '未允许访问麦克风。请通过网址左侧的图标或在设备设置中允许使用麦克风。',
+    'zh-TW': '未允許存取麥克風。請透過網址左側的圖示或在裝置設定中允許使用麥克風。',
+    'ko':    '마이크 접근이 허용되지 않았습니다. 주소 왼쪽의 아이콘이나 기기 설정에서 마이크를 허용해 주세요.',
+    'th':    'ไม่ได้รับอนุญาตให้เข้าถึงไมโครโฟน กรุณาอนุญาตจากไอคอนทางซ้ายของที่อยู่เว็บหรือในการตั้งค่าเครื่อง',
+    'vi':    'Chưa cho phép truy cập micrô. Vui lòng cho phép bằng biểu tượng bên trái địa chỉ web hoặc trong phần cài đặt của thiết bị.',
   },
   // 対応する文言がない status やネットワークのエラーなど
   generic_error: {

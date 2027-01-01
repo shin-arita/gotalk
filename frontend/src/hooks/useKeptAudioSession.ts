@@ -28,8 +28,9 @@ export interface AudioSessionCallbacks {
   onLevel: (amplitude: number, elapsedMs: number) => void
   // 録音の成立から 60 秒たった。画面は、利用者の停止と同じように止めて送る
   onTimeLimit: () => void
-  // 利用者の停止で、録音の最後のデータがそろい、マイク OFF が成立した後に呼ぶ
-  onRecordingStopped: (blob: Blob) => void
+  // 利用者の停止で、録音の最後のデータがそろい、録音の資源を片付けた後に呼ぶ。micMuted は、止めたときに track が
+  // muted だったか（録音の途中でブラウザのマイクの許可を切ると muted になる。音は無音になる）
+  onRecordingStopped: (blob: Blob, micMuted: boolean) => void
   // 録音の成立の後の失敗（録音の途中の MediaRecorder の onerror、利用者の停止での stop() の例外など）。
   // 中断の片付け（理由 error）の後に呼ぶ。録音のデータは送らない
   onRecorderError: () => void
@@ -173,6 +174,7 @@ interface Session {
   levelMeterClosed: Promise<void> | null
   stopReason: AudioSessionStopReason | null
   stopRequested: boolean
+  micMuted: boolean
   recorderStopped: boolean
   stopTimer: ReturnType<typeof setTimeout> | null
   limitTimer: ReturnType<typeof setTimeout> | null
@@ -324,7 +326,7 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
     if (s.diag.recorder.startedAt !== null) s.diag.recorder.durationMs = s.diag.recorder.stoppedAt - s.diag.recorder.startedAt
     void teardown(s, 'user')
     logEvent('recording_stopped', s.id)
-    callbacks().onRecordingStopped(blob)
+    callbacks().onRecordingStopped(blob, s.micMuted)
   }
 
   // 音量の取得（録音ごとに AudioContext を作る）
@@ -435,6 +437,7 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
       levelMeterClosed: null,
       stopReason: null,
       stopRequested: false,
+      micMuted: false,
       recorderStopped: false,
       stopTimer: null,
       limitTimer: null,
@@ -553,7 +556,9 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
     s.stopRequested = true
     s.stopReason = 'user'
     s.diag.stopReason = 'user'
+    s.micMuted = s.stream?.getAudioTracks().some(t => t.muted) ?? false
     logEvent('user_stop', s.id)
+    if (s.micMuted) logEvent('microphone_muted', s.id)
     clearLimitTimer(s)
     stopRecognition(s)
     stopLevelMeter(s)

@@ -439,6 +439,38 @@ describe('InterpreterPage no audio detection', () => {
     expect(jaTalk()).not.toBeDisabled()
   })
 
+  // 録音の途中で、ブラウザのお知らせの「編集」などからマイクの許可を切ると、track が muted になり、音が無音になる
+  it('tells how to allow the microphone when it was muted at the stop and nothing could be transcribed', async () => {
+    fetchMock.mockImplementation(async () => ({ ok: false, status: 502, json: () => Promise.resolve({ error: 'transcription failed', code: 'upstream_error' }) }) as unknown as Response)
+    renderPage(true)
+    await startRecording()
+    streams[0].tracks[0].muted = true
+    await stopRecording()
+    expect(interpretCalls()).toHaveLength(1)
+    expect(alertText()).toBe(jaEn('microphone_denied'))
+    expect(await eventTypes()).toContain('microphone_muted')
+    // データがほとんど来なかったときも同じ
+    await startRecording()
+    streams[1].tracks[0].muted = true
+    await stopRecording('', 5000)
+    expect(interpretCalls()).toHaveLength(1)
+    expect(alertText()).toBe(jaEn('microphone_denied'))
+  })
+
+  it('shows the translation and the other messages as usual when the microphone was muted at the stop', async () => {
+    renderPage()
+    await startRecording()
+    streams[0].tracks[0].muted = true
+    await stopRecording()
+    await waitFor(() => expect(speakButton()).not.toBeDisabled())
+    expect(alertText()).toBeUndefined()
+    fetchMock.mockImplementation(async () => ({ ok: false, status: 503, json: () => Promise.resolve({ error: 'x', code: 'upstream_busy' }) }) as unknown as Response)
+    await startRecording()
+    streams[1].tracks[0].muted = true
+    await stopRecording()
+    expect(alertText()).toBe(jaEn('upstream_busy'))
+  })
+
   it('sends a small recording when the recognition has the text', async () => {
     renderPage()
     await startRecording()
