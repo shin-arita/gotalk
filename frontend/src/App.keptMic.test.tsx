@@ -8,7 +8,7 @@ import {
 } from './test/audioMocks'
 import type { FakeStream } from './test/audioMocks'
 
-// 通訳の画面から言語の選択の画面に戻るとマイクを閉じ、もう一度選んで録音すると開き直す（docs/speech-flow.md の「マイクの持ち方」）
+// 録音が終わるとマイクを閉じ、通訳の画面から言語の選択の画面に戻ってもう一度選んで録音すると開き直す（docs/speech-flow.md の「マイクの持ち方」）
 
 let restoreGlobals: () => void
 let gum: ReturnType<typeof setupDeferredGetUserMedia>
@@ -53,13 +53,14 @@ async function recordOnce(index: number): Promise<FakeStream> {
 }
 
 describe('App kept microphone', () => {
-  it('closes the microphone when going back to the language selection, and opens it again for the next recording', async () => {
+  it('has the microphone closed after going back to the language selection, and opens it again for the next recording', async () => {
     render(<App />)
     fireEvent.click(screen.getByRole('button', { name: 'Japanese' }))
     fireEvent.click(screen.getByRole('button', { name: 'English' }))
 
     const stream = await recordOnce(0)
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    // 録音が終わったときに閉じている
+    expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
 
     // 言語の選択の画面に戻る（通訳の画面は外れる）
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'トップ画面へ戻る' })) })

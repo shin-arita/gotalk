@@ -64,7 +64,7 @@ Frontend はブラウザ上の会話 UI と、Backend API へのリクエスト�
 
 - 2 つの利用言語を選択する
 - 選択した言語ごとの国旗ボタンで録音を開始し、録音中の画面（グレーの画面）のタップ（■ のボタンを含む）で停止する。開始の途中（マイクの準備の間）は × のボタンで取り消せる
-- マイクをページ全体で1つ持ち（会話の間は使い回し、30 秒使わないときと、画面を離れるときに閉じる）、その音声を `MediaRecorder` で録音する
+- マイクをページ全体で1つ持ち（録音のたびに開き、録音が終わったときと、画面を離れるときに閉じる）、その音声を `MediaRecorder` で録音する
 - 録音と並行して `SpeechRecognition` / `webkitSpeechRecognition` を動かし、認識テキストを表示する（iPhone と iPad では使わず、録音を Backend で文字に起こす。[speech-flow.md](speech-flow.md) の 6.1）
 - 録音終了時に音声を `/api/interpret` へ送り、確定翻訳とバックトランスレーションを取得する。タップされた国旗の言語を `myLanguage` と `speaker`、もう一方を `theirLanguage` として送り、認識テキストがあれば `transcript` として添える。認識テキストがなく、録音のデータが 1024 バイト未満のときは送らずに知らせる
 - 原文、翻訳文、バックトランスレーションを表示する
@@ -203,7 +203,7 @@ sequenceDiagram
   FE->>FE: play audio with AudioContext (keep the decoded audio for the same text)
 ```
 
-マイクはページ全体で1つ持ちます（`frontend/src/audio/keptMic.ts`）。`getUserMedia({ audio: true })` でマイク入力を取得し、会話の間は次の録音で使い回します。30 秒使わないときと、画面を離れるとき（裏に回す、戻る、ページを離れる）に閉じ、次の録音で開き直します。録音は `MediaRecorder` で行い、録音ごとに作る `AudioContext` / `AnalyserNode` で音量（RMS）を測ります。通訳の画面は音量を表示には使わず（`onLevel` は何もしません）、診断の `level` にだけ残します。録音中の画面の棒グラフは、音量ではなく音声認識の途中の文字の更新で動きます（[ui.md](ui.md) の「6.1 棒グラフ」）（録音の資源は `frontend/src/hooks/useKeptAudioSession.ts`）。録音と並行してブラウザの `SpeechRecognition` を動かし、認識テキストを表示と、`/api/interpret` に添える `transcript` に使います。録音終了時は、録音音声を `/api/interpret` に送ります。認識テキストがある場合は `transcript` として添え、ない場合は Backend が音声から文字起こしします。ただし、認識テキストがなく、録音のデータが 1024 バイト未満のときは送りません（[speech-flow.md](speech-flow.md) の「8.1 マイクの音が来ないときの検出」）。読み上げは `AudioContext` で鳴らします（[speech-flow.md](speech-flow.md) の「9. TTS」）。
+マイクはページ全体で1つ持ちます（`frontend/src/audio/keptMic.ts`）。`getUserMedia({ audio: true })` でマイク入力を取得し、録音が終わったときと、画面を離れるとき（裏に回す、戻る、ページを離れる）に閉じ、次の録音で開き直します。録音は `MediaRecorder` で行い、録音ごとに作る `AudioContext` / `AnalyserNode` で音量（RMS）を測ります。通訳の画面は音量を表示には使わず（`onLevel` は何もしません）、診断の `level` にだけ残します。録音中の画面の棒グラフは、音量ではなく音声認識の途中の文字の更新で動きます（[ui.md](ui.md) の「6.1 棒グラフ」）（録音の資源は `frontend/src/hooks/useKeptAudioSession.ts`）。録音と並行してブラウザの `SpeechRecognition` を動かし、認識テキストを表示と、`/api/interpret` に添える `transcript` に使います。録音終了時は、録音音声を `/api/interpret` に送ります。認識テキストがある場合は `transcript` として添え、ない場合は Backend が音声から文字起こしします。ただし、認識テキストがなく、録音のデータが 1024 バイト未満のときは送りません（[speech-flow.md](speech-flow.md) の「8.1 マイクの音が来ないときの検出」）。読み上げは `AudioContext` で鳴らします（[speech-flow.md](speech-flow.md) の「9. TTS」）。
 
 ## 9. 固有名詞保護の概要
 

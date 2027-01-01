@@ -101,12 +101,12 @@ Frontend のテストファイルは次のとおりです。
 | `frontend/src/messages.test.ts` | 利用者向けの文言の共通の関数（`getLocalizedMessage`）と、17 の文言の7言語の辞書 |
 | `frontend/src/pages/LanguageSelectPage.test.tsx` | 言語選択画面 |
 | `frontend/src/pages/InterpreterPage.test.tsx` | 通訳画面、録音、確定翻訳、再翻訳、TTS、読み上げの文字数の上限、状態遷移、エラーの文言を選んだ2つの言語で表示すること |
-| `frontend/src/audio/keptMic.test.ts` | ページ全体で1つのマイク（`keptMic`）：2回目からは `getUserMedia` を呼ばない、`ended` の track があれば古い track を止めて取り直す、同時の `acquire()` で `getUserMedia` は1回、失敗と `pending`、`ended` の listener は track ごとに1回だけ、`endedEvents`、閉じること（`close()`、`getUserMedia` を待つ間の `close()`、30 秒のタイマーと数え直し） |
+| `frontend/src/audio/keptMic.test.ts` | ページ全体で1つのマイク（`keptMic`）：2回目からは `getUserMedia` を呼ばない、`ended` の track があれば古い track を止めて取り直す、同時の `acquire()` で `getUserMedia` は1回、失敗と `pending`、`ended` の listener は track ごとに1回だけ、`endedEvents`、閉じること（`close()`、`getUserMedia` を待つ間の `close()`、タイマーを残さずその場で閉じること） |
 | `frontend/src/audio/recognitionSupport.test.ts` | 音声認識を使うかどうか（iPhone と iPad では使わない。iPad は Mac と同じ `userAgent` でも見分ける） |
 | `frontend/src/hooks/useKeptAudioSession.test.ts` | マイクを閉じない録音のセッション（`createKeptAudioSession`、`useKeptAudioSession`）：どの経路でも track の `stop()` を呼ばない、使い回しのときは `start()` の同期の処理の中で `MediaRecorder.start()` を呼ぶ、片付けの順番、`getUserMedia` を待つ間の中断、録音の資源の安全策（`stopping` の間の中断で利用者の停止の `close()` を待つこと（KK1）、録音の成立の callback の中の利用者の停止の後に音量の取得と音声認識を始めないこと（KK4、KK5）、見張りのタイマーの `stopWaitedMs`、`stopLatencyMs` など）、診断の情報（`keptMic`） |
 | `frontend/src/pages/InterpreterPage.lifecycle.test.tsx` | 通訳画面の録音のライフサイクル：二重のタップ、中断（`hidden`、`pagehide`、戻る、外れる）でマイクを閉じ、次の録音で開き直すこと、古いセッションと古い問い合わせの結果、読み上げの中断（`AudioBufferSourceNode` の `stop()` と `disconnect()`、外れるときの `AudioContext` の `close()`）、bfcache から戻ったとき |
-| `frontend/src/pages/InterpreterPage.keptMic.test.tsx` | 10 回続けて録音しても（間に読み上げをはさんでも）`getUserMedia` は1回、読み上げの `AudioContext`（`resume()` をタップの中で `fetch` の前に呼ぶ、`resume()` の拒否と `running` でないとき、古い `resume()` の拒否、見張りのタイマー、`decodeAudioData` と `start()` の失敗）、マイクの音が来ないときの検出、`?diag` のときの「コピー」の JSON、使っていないマイクを閉じること（30 秒、録音と読み上げの間は閉じない、`hidden` ではすぐ閉じる）、iPhone で音声認識を使わず、声の大きさで棒グラフを動かし、録音を送ること |
-| `frontend/src/App.keptMic.test.tsx` | 言語の選択の画面に戻るとマイクを閉じ、もう一度選んで録音すると開き直すこと |
+| `frontend/src/pages/InterpreterPage.keptMic.test.tsx` | 10 回続けて録音すると（間に読み上げをはさんでも）毎回マイクを開いて閉じること、読み上げの `AudioContext`（`resume()` をタップの中で `fetch` の前に呼ぶ、`resume()` の拒否と `running` でないとき、古い `resume()` の拒否、見張りのタイマー、`decodeAudioData` と `start()` の失敗）、マイクの音が来ないときの検出、`?diag` のときの「コピー」の JSON、録音が終わったらマイクを閉じること（翻訳を待たない、最後のデータがそろうまでは閉じない、読み上げと文字の入力の間は閉じたまま、`hidden` ではすぐ閉じる）、iPhone で音声認識を使わず、声の大きさで棒グラフを動かし、録音を送ること |
+| `frontend/src/App.keptMic.test.tsx` | 言語の選択の画面に戻った後もマイクは閉じていて、もう一度選んで録音すると開き直すこと |
 | `frontend/src/pages/InterpreterPage.recordingOverlay.test.tsx` | 録音中の画面（PR B）：押した国旗の言語の1言語の案内と、下のボタン（starting は × とキャンセル、recording は ■ と停止）、画面のどこをタップしても1回だけ止めること、starting の間の本体のタップは何もしないこと、× の取り消し（`abort('cancel')`）、click shield（消えた後の 400ms はタップを受け止める。jsdom は hit test と `inert` をしないので、テストの `tapAt()` で一番上に重なる要素に click を届ける）、話した文字だけを出し、録音中に `/api/translate` を呼ばないこと（入力中の翻訳はしない）、末尾へのスクロール、棒グラフ、中断と失敗で消えること、`inert` とフォーカス、読み上げの時間の記録（`tts_tap` から `tts_started` まで） |
 | `frontend/src/pages/InterpreterPage.textInput.test.tsx` | 原文の入力と編集（GOTALK-6）：原文が空でも押せること（`aria-label` は「入力」）、タップの処理の中でのフォーカス、`textarea` の外のタップで確定し、そのタップで国旗、題名、読み上げが動かないこと（テストの `tapAt()` で、ボタンの上のタップを下の要素に届ける）、`textarea` に重なる透明な覆いを出さず、`textarea` の上のタップの既定の動きを止めないこと、原文のカードの余白と鉛筆のボタンの位置のタップ、Enter と日本語の入力の変換の Enter、Escape、`blur`、録音中と翻訳中に押せないこと、`language_mismatch`。フォーカスがないまま編集の状態になったときの確定（PR #37 の UU1）、中断のときの編集の扱い（`hidden` では続け、`pagehide`、`pageshow`、`unmount` では取り消す。UU2） |
 | `frontend/src/pages/InterpreterPage.photo.test.tsx` | 写真の翻訳（GOTALK-7）：カメラのボタンの位置と押せるとき（`idle` と `ready` だけ）、タップの処理の中で `input` の `click()` を呼ぶこと、編集の間にその位置をタップすると写真を選ぶ画面を開かずに確定すること、取り消し、`input` を空に戻すこと。前処理（偽の `createImageBitmap` と canvas。向きの指定、長辺 1280px、拡大しない、品質 0.8、超えたら 0.6 で1回、それでも超えたら送らずに `photo_too_large`）、前処理の途中は `processing` で国旗、鉛筆、カメラ、読み上げのボタンが押せないこと、`/api/photo` に送る `image` と `languages`。`createImageBitmap()` と `toBlob()` の失敗と `null` で `photo_load_failed`（`close()` と canvas の片付けも行う）、`fetch` のネットワークの失敗は `generic_error`、65 秒の時間切れは `request_timeout`。前処理の途中の `pagehide`、戻る、外れるで送らず、そのそれぞれの後に前処理が失敗しても文言も状態も変えないこと（外れた後の警告も出ないこと）、`hidden` では続けること、問い合わせの途中の `pagehide` の後の失敗で文言を出さないこと。前処理か問い合わせの途中に `pagehide` → `pageshow`（persisted）と進み、新しい写真を始めてから古い処理が終わる（前処理の成功と失敗、問い合わせの成功と失敗）ときに、古い処理の結果、文言、片付けが新しい処理の状態、文言、有効な問い合わせの番号を妨げないこと（PR #39 の WW2）。`no_text_found`、`photo_too_much_text`、413（Backend の JSON と nginx の HTML）、504 の文言を選んだ2言語で出すこと。成功の表示（原文のカード、1組ずつの表示、逆翻訳の欄を出さない）、`ttsText` の読み上げ、500 文字を超える `ttsText`、履歴の1件（`other` のときの日付の表示の言語）、写真の行を消すとき（国旗、編集の確定、次の写真） |
@@ -226,7 +226,7 @@ npm test
 
 #### PR A（マイクを開いたまま使い回す）の後の実機の確認
 
-PR A で、本番の通訳の画面を、マイクを開いたまま使い回し、読み上げを `AudioContext` で鳴らし、マイクの音が来ないときに知らせる形にしました（[speech-flow.md](speech-flow.md) の 6.1、8.1、9）。マイクの扱いや読み上げを変えたときは、この手順で確かめます。
+PR A で、本番の通訳の画面を、マイクを開いたまま使い回し、読み上げを `AudioContext` で鳴らし、マイクの音が来ないときに知らせる形にしました（[speech-flow.md](speech-flow.md) の 6.1、8.1、9）。マイクの扱いや読み上げを変えたときは、この手順で確かめます。今は録音のたびに開いて閉じるので、「お知らせは最初の1回だけ」は条件にしません（出たかどうかは記録します）。
 
 iPhone の Safari と Chrome のそれぞれで、ブラウザを終了してから開き、次を行います。診断の「コピー」の JSON を取るため、`?diag` を付けて開いて（例：`https://staging.gotalk.chiemaru.com/?diag`）行います。
 
@@ -250,20 +250,20 @@ iPhone の Safari と Chrome のそれぞれで、ブラウザを終了してか
 
 #### マイクを自動で閉じる形の実機の確認
 
-PR A の「閉じずに使い回す」を、「会話の間は使い回し、使わなければ閉じる」に変え、iPhone では音声認識をやめました（[speech-flow.md](speech-flow.md) の 6.1）。上の PR A の手順のうち、途中の文字が出ることと、お知らせが最初の1回だけであることは、iPhone では当てはまりません。ステージングの iPhone で、Safari と Chrome のそれぞれを終了してから開き、次を確かめます。**2 から 6 のどれかで「マイクの音を受け取れませんでした」が出たら、この形は使えません**（本番に出しません）。
+PR A の「閉じずに使い回す」を、「録音が終わったらすぐ閉じ、次の録音で開き直す」に変え、iPhone では音声認識をやめました（[speech-flow.md](speech-flow.md) の 6.1）。上の PR A の手順のうち、途中の文字が出ることと、お知らせが最初の1回だけであることは、iPhone では当てはまりません。ステージングの iPhone で、Safari と Chrome のそれぞれを終了してから開き、次を確かめます。**2 から 6 のどれかで「マイクの音を受け取れませんでした」が出たら、この形は使えません**（本番に出しません）。
 
-1. 話して翻訳する。続けて、30 秒以内にもう一度話す
-   - 期待値：2回とも原文と翻訳が一緒に出る。話している間だけ棒グラフが動く
-2. 何もせず 30 秒待ち、オレンジ色の点が消えるのを見てから、もう一度話す。これを3回くり返す
+1. 話して翻訳する。続けて、すぐにもう一度話す。ボタンが × から ■ に変わってから話し始める。× の時間の長さと、「マイクへのアクセスが許可されています」のお知らせや許可の画面が出たかを記録する
+   - 期待値：2回とも原文と翻訳が一緒に出て、文の頭が切れない。話している間だけ棒グラフが動く
+2. 画面をタップして録音を止め、オレンジ色の点がすぐ消えるのを見てから、もう一度話す。これを3回くり返す
    - 期待値：毎回、点が消え、次も録音できる
 3. 別のアプリに移り、オレンジ色の点が消えるのを見てから戻り、もう一度話す。これを3回くり返す
    - 期待値：2 と同じ
 4. 言語の選択に戻って選び直し、もう一度話す。ページを読み込み直して、もう一度話す
    - 期待値：どちらも録音できる
-5. 点が消えた後に読み上げを押し、終わってからもう一度話す
+5. 読み上げを押し、終わってからもう一度話す
    - 期待値：読み上げがふつうの音量で最後まで鳴り、次も録音できる
-6. 話して翻訳した後、30 秒たつ前に鉛筆のボタンを押す。文字になった文を直して訳し直し、読み上げてから、もう一度話す
-   - 期待値：鉛筆を押すとオレンジ色の点が消え、訳し直しと読み上げの後も消えたまま。次も録音できる
+6. 話して翻訳した後、鉛筆のボタンを押す。文字になった文を直して訳し直し、読み上げてから、もう一度話す
+   - 期待値：オレンジ色の点は、鉛筆を押したときにはもう消えていて、訳し直しと読み上げの後も消えたまま。次も録音できる
 
 #### 編集の間のカーソルの実機の確認
 
@@ -345,7 +345,7 @@ GOTALK-17 で、読み上げの前に音の扱いを `play-and-record` と宣言
 3. 国旗をタップして話し、その翻訳の読み上げを押す
    - 期待値：今までどおり聞こえる
 4. 1 の後に、初めて国旗をタップして話す。続けて「話す → 読み上げ」を 10 回繰り返す
-   - 期待値：毎回録音でき、原文と翻訳が出る。「マイクの音を受け取れませんでした」が出ない。2回目から「マイクへのアクセスが許可されています」のお知らせが出ない（`diagnostics.keptMic.getUserMediaCalls` が 1 のまま）
+   - 期待値：毎回録音でき、原文と翻訳が出る。「マイクの音を受け取れませんでした」が出ない。`diagnostics.keptMic.getUserMediaCalls` は、話した回数と同じになる
 5. マイクを開く前（1 の読み上げの間と後）のオレンジ色のマイクの表示を見る
    - 期待値：マイクを開く前は点かない
 6. ほかのアプリ（ミュージックなど）で音楽を流したまま、GoTalk で読み上げを押す

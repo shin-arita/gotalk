@@ -139,8 +139,8 @@ describe('InterpreterPage with ?diag (diagnostics panel)', () => {
     expect(view).toHaveTextContent('セッション 1：止めた理由=user')
     expect(view).toHaveTextContent('bytes=3')
     expect(view).toHaveTextContent('track=live/enabled/unmuted')
-    // 次の録音（マイクを使い回すので getUserMedia は呼ばない）の後も、押すまでは前のスナップショットのまま
-    await tapJa()
+    // 次の録音の後も、押すまでは前のスナップショットのまま
+    await startRecording(1)
     await stopAndFinish(1, ['de'])
     expect(screen.getByTestId('diagnostics-snapshot')).not.toHaveTextContent('セッション 2')
   })

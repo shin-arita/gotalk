@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { KEPT_MIC_IDLE_MS, acquire, cancelScheduledClose, close, endedEvents, getUserMediaCalls, peekLive, resetKeptMicForTest, scheduleClose } from './keptMic'
+import { acquire, close, endedEvents, getUserMediaCalls, peekLive, resetKeptMicForTest } from './keptMic'
 import { AUDIO_GLOBALS, endTrack, makeFakeStream, saveGlobals, setupDeferredGetUserMedia } from '../test/audioMocks'
 import type { FakeStream } from '../test/audioMocks'
 
@@ -245,29 +245,20 @@ describe('keptMic: closing', () => {
     expect(peekLive()).toBe(stream)
   })
 
-  it('scheduleClose() closes after KEPT_MIC_IDLE_MS, counted again from the last call', async () => {
+  it('close() stops the tracks in the call itself, without leaving a timer', async () => {
     vi.useFakeTimers()
     const stream = makeFakeStream()
     await acquireWith(0, stream)
-    scheduleClose()
-    vi.advanceTimersByTime(KEPT_MIC_IDLE_MS - 1)
-    scheduleClose()
-    vi.advanceTimersByTime(KEPT_MIC_IDLE_MS - 1)
-    expect(stream.tracks[0].stop).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(1)
+    close()
     expect(stream.tracks[0].stop).toHaveBeenCalledTimes(1)
-    expect(peekLive()).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('cancelScheduledClose() keeps the microphone, and scheduleClose() without a microphone leaves no timer', async () => {
-    vi.useFakeTimers()
-    scheduleClose()
-    expect(vi.getTimerCount()).toBe(0)
+  it('close() without a microphone does nothing, and does not close the next one', async () => {
+    close()
     const stream = makeFakeStream()
     await acquireWith(0, stream)
-    scheduleClose()
-    cancelScheduledClose()
-    vi.advanceTimersByTime(KEPT_MIC_IDLE_MS * 2)
     expect(stream.tracks[0].stop).not.toHaveBeenCalled()
+    expect(peekLive()).toBe(stream)
   })
 })
