@@ -260,6 +260,18 @@ func isPureKatakana(s string) bool {
 	return true
 }
 
+// foreignSurnames are Chinese and Korean family names of one character that are rare as Japanese ones.
+// The dictionary has only the Japanese reading of most of them (王 → オウ).
+const foreignSurnames = "王李張陳劉楊趙黄周徐孫朱郭鄭謝許馮鄧曹彭蔡蒋魏金朴崔尹"
+
+// isForeignName reports whether the name is left to OpenAI instead of a placeholder, because its
+// reading does not give its usual spelling: a name in katakana (アメリカ would become Amerika, and
+// マイケル・ジャクソン マイケル・Jakuson), or a Chinese or Korean family name alone.
+func isForeignName(surface string, ptype propNounType) bool {
+	return isPureKatakana(surface) ||
+		(ptype == propNounPerson && len([]rune(surface)) == 1 && strings.Contains(foreignSurnames, surface))
+}
+
 // isProperNoun returns true if the token features indicate 名詞・固有名詞.
 func isProperNounFeatures(features []string) bool {
 	return len(features) >= 2 && features[0] == "名詞" && features[1] == "固有名詞"
@@ -447,6 +459,10 @@ func extractProperNouns(text string) ([]propNounEntry, error) {
 				}
 				i++ // consume given name token
 			}
+		}
+
+		if isForeignName(surface, ptype) {
+			continue
 		}
 
 		if idx, exists := surfaceIndex[surface]; exists {

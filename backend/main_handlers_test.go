@@ -834,22 +834,12 @@ func TestTranslateHandler_PersonNameKatakana(t *testing.T) {
 	}
 }
 
-// TestTranslateHandler_DonKihote verifies the proper noun protection path for ドン・キホーテ.
-// Kagome detects ドン・キホーテ as 固有名詞・組織 → placeholder __GT_PROPN_000__.
-// The mock preserves the placeholder; surface is restored in translatedText.
-// Reading ドンキホーテ → romanized "Donkihote" (long vowel ー dropped, oo→o collapsed).
+// A name in katakana goes to OpenAI itself: its reading gave "Donkihote", and "Amerika" for アメリカ.
 func TestTranslateHandler_DonKihote(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
-	callCount := 0
-	setMockTransport(t, func(r *http.Request) (*http.Response, error) {
-		callCount++
-		switch callCount {
-		case 1: // translate call
-			return fakeHTTPResponse(http.StatusOK, openAITextResponse("I want to go to __GT_PROPN_000__.")), nil
-		default: // back-translate call
-			return fakeHTTPResponse(http.StatusOK, openAITextResponse("__GT_PROPN_000__に行きたいです。")), nil
-		}
-	})
+	mock := newRecordingMock(t,
+		openAITextResponse(`{"sourceLanguage":"ja","targetLanguage":"en","translatedText":"I want to go to Don Quijote."}`),
+		openAITextResponse("ドン・キホーテに行きたいです。"))
 	body := `{"text":"ドン・キホーテに行きたいです","languages":[{"id":"ja","label":"Japanese"},{"id":"en","label":"English"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/api/translate", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -862,11 +852,11 @@ func TestTranslateHandler_DonKihote(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
 		t.Fatal(err)
 	}
-	if resp.TranslatedText != "I want to go to Donkihote." {
-		t.Errorf("translatedText=%q want romanized Donkihote", resp.TranslatedText)
+	if want := "I want to go to Don Quijote."; resp.TranslatedText != want || resp.TtsText != want {
+		t.Errorf("translatedText=%q ttsText=%q want %q", resp.TranslatedText, resp.TtsText, want)
 	}
-	if resp.TtsText != "I want to go to Donkihote." {
-		t.Errorf("ttsText=%q want romanized Donkihote", resp.TtsText)
+	if p := mock.inputs[0].Input; !strings.Contains(p, "ドン・キホーテに行きたいです") || strings.Contains(p, "__GT_PROPN_") || !strings.Contains(p, foreignNameFromJapanese) {
+		t.Errorf("prompt: %s", p)
 	}
 }
 
