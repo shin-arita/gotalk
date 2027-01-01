@@ -17,7 +17,7 @@ const (
 		"If you cannot tell which part is the family name, or the name is not a Japanese one, keep the order of the input."
 	// nameOrderFamilyFirst is for a language that puts the family name first. A Western name keeps its
 	// order there too.
-	nameOrderFamilyFirst = "If a person's name is clearly from a country that puts the family name first (Japan, China, Korea or Vietnam: the family name and the given name are both from there), write the family name first (example: Shin Arita → Arita Shin). " +
+	nameOrderFamilyFirst = "If a person's name is clearly from a country that puts the family name first (Japan, China, Korea or Vietnam: the family name and the given name are both from there), write the family name first, also when the name stays in Latin letters (examples: My name is Shin Arita → 제 이름은 Arita Shin입니다, Tôi tên là Arita Shin, 我叫Arita Shin). " +
 		"Keep the parts of any other name in the same order as in the input, also when only one part is from such a country or you are not sure (examples: Michael Jackson, Emily Tanaka)."
 	nameOrderBack = "Write a Japanese person's full name family name first (example: Taro Tanaka → 田中太郎). Keep the order of any other name."
 )
@@ -58,6 +58,20 @@ const (
 	nameInJapanese = "Exception, when the target language is ja: write a person's name in katakana as it is pronounced, with ・ between the parts of a foreign name and a space between the parts of a Japanese name, and translate the rest of the sentence as usual (examples: My name is Michael Jackson → 私の名前はマイケル・ジャクソンです, My name is Shin Arita → 私の名前はアリタ シンです). " +
 		"Keep a name written in Chinese characters as it is, and never guess the Chinese characters of a name. This is only for people: keep the usual form of company, brand and product names."
 )
+
+// foreignNameFromJapanese gives a name written in katakana its usual spelling again.
+const foreignNameFromJapanese = "When the input is Japanese, write a foreign name, place or brand that is in katakana, and a Chinese or Korean family name, the way it is usually written in the target language, not letter by letter (examples in English: マイケル・ジャクソン → Michael Jackson, バンコク → Bangkok, 王さん → Mr. or Ms. Wang). Never leave katakana in the translation."
+
+// fromJapaneseRule returns foreignNameFromJapanese when one of the source languages is Japanese, with
+// a space before it, or nothing.
+func fromJapaneseRule(sources ...LangInfo) string {
+	for _, src := range sources {
+		if src.ID == "ja" {
+			return " " + foreignNameFromJapanese
+		}
+	}
+	return ""
+}
 
 // nameFormRule returns the exception for names when one of the target languages is Japanese, with a
 // space before it, or nothing.

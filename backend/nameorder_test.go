@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -214,5 +215,45 @@ func TestTranslateHandler_NameFormRuleInThePrompt(t *testing.T) {
 	}
 	if len(mock.inputs) != 2 || !strings.Contains(mock.inputs[0].Input, nameInJapanese) || strings.Contains(mock.inputs[1].Input, nameInJapanese) {
 		t.Errorf("prompts=%+v", mock.inputs)
+	}
+}
+
+// A name whose reading does not give its usual spelling is left to OpenAI: one in katakana, and a
+// Chinese or Korean family name alone. The names around it keep their placeholders.
+func TestExtractProperNouns_ForeignNames(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want []string
+	}{
+		{"マイケル・ジャクソンが好きです。", nil}, {"アメリカから来ました。", nil}, {"ニューヨークとバンコクに行きます。", nil},
+		{"王さんと李さんが来ます。", nil}, {"キムさんと金さんを待っています。", nil},
+		{"田中さんとジャクソンさんがバンコクから東京に来ます。", []string{"田中", "東京"}},
+		{"有田シンです", []string{"有田シン"}}, {"呉に行きたい。", []string{"呉"}}, {"林さんはいますか。", []string{"林"}},
+	} {
+		entries, err := extractAllProperNouns(tc.text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, e := range entries {
+			got = append(got, e.Surface)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.text, got, tc.want)
+		}
+	}
+}
+
+// The rule for foreign names is in a prompt only when the input may be Japanese.
+func TestFromJapaneseRule(t *testing.T) {
+	for _, tc := range []struct {
+		src, tgt string
+		want     bool
+	}{{"ja", "en", true}, {"ja", "ko", true}, {"en", "ja", false}, {"en", "th", false}} {
+		src, _ := lookupLanguage(tc.src)
+		tgt, _ := lookupLanguage(tc.tgt)
+		if p := translatePrompt(src, tgt, "x"); strings.Contains(p, foreignNameFromJapanese) != tc.want {
+			t.Errorf("%s → %s: %s", tc.src, tc.tgt, p)
+		}
 	}
 }

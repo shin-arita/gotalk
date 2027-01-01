@@ -86,6 +86,13 @@ sequenceDiagram
 | `組織` | `organization` |
 | その他 | `unknown` |
 
+次の固有名詞は、読みをローマ字にしてもふつうのつづりにならないため、プレースホルダにせず、そのまま OpenAI に渡します（`isForeignName`）。ふつうのつづりで書くよう、翻訳の prompt でも頼みます（`foreignNameFromJapanese`）。
+
+| 固有名詞 | 前の結果 | 期待する訳（英語） |
+| --- | --- | --- |
+| カタカナだけの人名、地名、組織名 | マイケル・ジャクソン → マイケル・Jakuson、バンコク → Bankoku | Michael Jackson、Bangkok |
+| 漢字1文字の中国、韓国の姓だけの名前（`foreignSurnames`） | 王さん → O | Wang |
+
 補助ロジックとして、人名 token の直後に次の token がある場合は複合人名として結合することがあります。
 
 - 次 token も `名詞・固有名詞・人名`
