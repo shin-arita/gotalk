@@ -424,33 +424,6 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 		transcribedText = text
 	}
 
-	translatePrompt := func(srcLabel, tgtLabel, tgtID, text string) string {
-		return fmt.Sprintf(
-			"You are translating the exact text confirmed by the user on screen.\n"+
-				"Do NOT correct, normalize, infer, or rewrite the input — even if it looks like a speech recognition error.\n\n"+
-				"Translate the following %s text into %s (%s).\n"+
-				"Return ONLY the translated text. No JSON, no markdown, no explanation.\n\n"+
-				"Rules:\n"+
-				"- STRICT: Translate the input text exactly as written. Do NOT fix typos, garbled text, or apparent speech recognition mistakes.\n"+
-				"- NEVER generate proper nouns (names, places, etc.) not explicitly present in the input.\n"+
-				"- If the input is unnatural or garbled, translate it as-is without attempting to repair it.\n"+
-				"- Proper nouns that DO appear in the input must NOT be semantically translated; keep the original form or romanize phonetically.\n"+
-				"- Placeholder は変更・削除・分割・翻訳せず、完全一致で保持すること。\n\n"+
-				"Text: %q",
-			srcLabel, tgtLabel, tgtID, text,
-		)
-	}
-
-	backTranslatePrompt := func(tgtLabel, srcLabel, srcID, text string) string {
-		return fmt.Sprintf(
-			"Back-translate the following %s text into %s (%s).\n"+
-				"Return ONLY the back-translated text. No JSON, no markdown, no explanation.\n\n"+
-				"- Placeholder は変更・削除・分割・翻訳せず、完全一致で保持すること。\n\n"+
-				"Text: %q",
-			tgtLabel, srcLabel, srcID, text,
-		)
-	}
-
 	var translatedText, backTranslation, ttsText string
 
 	debugLog("受信テキスト: %q", transcribedText)
@@ -462,10 +435,10 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 			ctx, apiKey, model,
 			transcribedText,
 			func(placeholderText string) string {
-				return translatePrompt(srcLang.Label, tgtLang.Label, tgtLang.ID, placeholderText)
+				return translatePrompt(srcLang, tgtLang, placeholderText)
 			},
 			func(translatedRaw string) string {
-				return backTranslatePrompt(tgtLang.Label, srcLang.Label, srcLang.ID, translatedRaw)
+				return backTranslatePrompt(srcLang, tgtLang, translatedRaw)
 			},
 		)
 		if perr != nil {
@@ -488,7 +461,7 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 			translatedText = stripOuterQuotes(translatedText)
 			backTranslation = restoreForLang(backTranslationRaw, entries, srcLang.ID)
 			backTranslation = stripOuterQuotes(backTranslation)
-			ttsText = restoreWithRomanized(translatedRaw, entries)
+			ttsText = restoreWithRomanized(translatedRaw, entries, tgtLang.ID)
 			debugLog("プレースホルダ復元後 翻訳結果: %q", translatedText)
 			debugLog("プレースホルダ復元後 バックトランスレーション: %q", backTranslation)
 		} else {
@@ -500,7 +473,7 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 	if !useProtection {
 		debugLog("固有名詞保護前テキスト: %q", transcribedText)
 		debugLog("OpenAI 翻訳対象テキスト: %q", transcribedText)
-		translated, err := callOpenAI(ctx, apiKey, model, translatePrompt(srcLang.Label, tgtLang.Label, tgtLang.ID, transcribedText))
+		translated, err := callOpenAI(ctx, apiKey, model, translatePrompt(srcLang, tgtLang, transcribedText))
 		if err != nil {
 			log.Printf("OpenAI translation error: %v", err)
 			writeUpstreamError(w, ctx, endpoint, err, "translation failed")
@@ -509,7 +482,7 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 		debugLog("OpenAI 翻訳 生レスポンス: %q", translated)
 		debugLog("プレースホルダ復元後 翻訳結果: %q", translated)
 		debugLog("バックトランスレーション入力: %q", translated)
-		bt, err := callOpenAI(ctx, apiKey, model, backTranslatePrompt(tgtLang.Label, srcLang.Label, srcLang.ID, translated))
+		bt, err := callOpenAI(ctx, apiKey, model, backTranslatePrompt(srcLang, tgtLang, translated))
 		if err != nil {
 			log.Printf("OpenAI back-translation error: %v", err)
 			writeUpstreamError(w, ctx, endpoint, err, "translation failed")
@@ -535,6 +508,38 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 		BackTranslation: backTranslation,
 		TtsText:         ttsText,
 	})
+}
+
+// translatePrompt returns the instructions for translating text from src into tgt.
+func translatePrompt(src, tgt LangInfo, text string) string {
+	return fmt.Sprintf(
+		"You are translating the exact text confirmed by the user on screen.\n"+
+			"Do NOT correct, normalize, infer, or rewrite the input — even if it looks like a speech recognition error.\n\n"+
+			"Translate the following %s text into %s (%s).\n"+
+			"Return ONLY the translated text. No JSON, no markdown, no explanation.\n\n"+
+			"Rules:\n"+
+			"- STRICT: Translate the input text exactly as written. Do NOT fix typos, garbled text, or apparent speech recognition mistakes.\n"+
+			"- NEVER generate proper nouns (names, places, etc.) not explicitly present in the input.\n"+
+			"- If the input is unnatural or garbled, translate it as-is without attempting to repair it.\n"+
+			"- Proper nouns that DO appear in the input must NOT be semantically translated; keep the original form or romanize phonetically.\n"+
+			"- %s\n"+
+			"- Placeholder は変更・削除・分割・翻訳せず、完全一致で保持すること。\n\n"+
+			"Text: %q",
+		src.Label, tgt.Label, tgt.ID, nameOrderRule(src.ID, tgt.ID), text,
+	)
+}
+
+// backTranslatePrompt returns the instructions for translating text, a translation from src into
+// tgt, back into src.
+func backTranslatePrompt(src, tgt LangInfo, text string) string {
+	return fmt.Sprintf(
+		"Back-translate the following %s text into %s (%s).\n"+
+			"Return ONLY the back-translated text. No JSON, no markdown, no explanation.\n\n"+
+			"- %s\n"+
+			"- Placeholder は変更・削除・分割・翻訳せず、完全一致で保持すること。\n\n"+
+			"Text: %q",
+		tgt.Label, src.Label, src.ID, backNameOrderRule(src.ID, tgt.ID), text,
+	)
 }
 
 func translateHandler(w http.ResponseWriter, r *http.Request) {
@@ -599,33 +604,6 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 	log.Printf("translate: text runes=%d lang0=%s lang1=%s", logRunes(req.Text), logLang(lang0.ID), logLang(lang1.ID))
 	debugLog("受信テキスト: %q", req.Text)
 
-	translatePromptFn := func(srcLabel, tgtLabel, tgtID, text string) string {
-		return fmt.Sprintf(
-			"You are translating the exact text confirmed by the user on screen.\n"+
-				"Do NOT correct, normalize, infer, or rewrite the input — even if it looks like a speech recognition error.\n\n"+
-				"Translate the following %s text into %s (%s).\n"+
-				"Return ONLY the translated text. No JSON, no markdown, no explanation.\n\n"+
-				"Rules:\n"+
-				"- STRICT: Translate the input text exactly as written. Do NOT fix typos, garbled text, or apparent speech recognition mistakes.\n"+
-				"- NEVER generate proper nouns (names, places, etc.) not explicitly present in the input.\n"+
-				"- If the input is unnatural or garbled, translate it as-is without attempting to repair it.\n"+
-				"- Proper nouns that DO appear in the input must NOT be semantically translated; keep the original form or romanize phonetically.\n"+
-				"- Placeholder は変更・削除・分割・翻訳せず、完全一致で保持すること。\n\n"+
-				"Text: %q",
-			srcLabel, tgtLabel, tgtID, text,
-		)
-	}
-
-	backTranslatePromptFn := func(tgtLabel, srcLabel, srcID, text string) string {
-		return fmt.Sprintf(
-			"Back-translate the following %s text into %s (%s).\n"+
-				"Return ONLY the back-translated text. No JSON, no markdown, no explanation.\n\n"+
-				"- Placeholder は変更・削除・分割・翻訳せず、完全一致で保持すること。\n\n"+
-				"Text: %q",
-			tgtLabel, srcLabel, srcID, text,
-		)
-	}
-
 	// Determine if protection path applies
 	jaInCandidates := lang0.ID == "ja" || lang1.ID == "ja"
 	hasJaChars := hasJapaneseChars(req.Text)
@@ -663,10 +641,10 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 			ctx, apiKey, model,
 			req.Text,
 			func(placeholderText string) string {
-				return translatePromptFn(srcLang.Label, tgtLang.Label, tgtLang.ID, placeholderText)
+				return translatePrompt(srcLang, tgtLang, placeholderText)
 			},
 			func(translatedRaw string) string {
-				return backTranslatePromptFn(tgtLang.Label, srcLang.Label, srcLang.ID, translatedRaw)
+				return backTranslatePrompt(srcLang, tgtLang, translatedRaw)
 			},
 		)
 		if perr != nil {
@@ -689,7 +667,7 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 			translatedText = stripOuterQuotes(translatedText)
 			backTranslation = restoreForLang(backTranslationRaw, entries, srcLang.ID)
 			backTranslation = stripOuterQuotes(backTranslation)
-			ttsText = restoreWithRomanized(translatedRaw, entries)
+			ttsText = restoreWithRomanized(translatedRaw, entries, tgtLang.ID)
 			debugLog("プレースホルダ復元後 翻訳結果: %q", translatedText)
 			debugLog("プレースホルダ復元後 バックトランスレーション: %q", backTranslation)
 		} else {
@@ -717,6 +695,7 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 				"- NEVER generate proper nouns (names, places, etc.) not explicitly present in the input. Example: 'でありか新' must NOT become 'Arida Shin' — translate those exact characters as-is.\n"+
 				"- If the input is unnatural or garbled, translate it as-is without attempting to repair it.\n"+
 				"- Proper nouns that DO appear in the input must NOT be semantically translated; keep the original form or romanize phonetically.\n"+
+				"- "+pairNameOrderRule(lang0.ID, lang1.ID)+"\n"+
 				"- Do NOT force the input into a candidate language if it clearly belongs to neither.\n"+
 				"- Use language IDs (not labels) for sourceLanguage and targetLanguage.\n"+
 				"- Return ONLY a single-line JSON object. No markdown, no code block, no explanation.\n\n"+
@@ -764,7 +743,7 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 		debugLog("プレースホルダ復元後 翻訳結果: %q", dr.TranslatedText)
 		// Back-translate
 		debugLog("バックトランスレーション入力: %q", dr.TranslatedText)
-		bt, err := callOpenAI(ctx, apiKey, model, backTranslatePromptFn(tgtLang.Label, srcLang.Label, srcLang.ID, dr.TranslatedText))
+		bt, err := callOpenAI(ctx, apiKey, model, backTranslatePrompt(srcLang, tgtLang, dr.TranslatedText))
 		if err != nil {
 			log.Printf("OpenAI back-translation error: %v", err)
 			writeUpstreamError(w, ctx, endpoint, err, "translation failed")

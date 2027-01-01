@@ -90,8 +90,9 @@ sequenceDiagram
 
 - 次 token も `名詞・固有名詞・人名`
 - または、次 token が 3 文字以下の純カタカナ
+- または、話した人の自己紹介（11 章）で、次 token が読みのある名詞
 
-読みは Kagome feature の第 8 要素を使います。読みが取得でき、カタカナからローマ字へ変換できる場合は `RomanizedText` に保持します。複合人名では token ごとの読みをローマ字化し、スペースで連結します。
+読みは Kagome feature の第 8 要素を使います。読みが取得でき、カタカナからローマ字へ変換できる場合は `RomanizedText` に保持します。複合人名では token ごとの読みをローマ字化し、スペースで連結します。姓と名がどちらも分かる複合人名では、名を先にしたローマ字を `GivenFirst` に保持します（11 章）。
 
 同じ surface が複数回出る場合、entry は 1 件だけ作成し、同じプレースホルダを再利用します。
 
@@ -105,7 +106,7 @@ sequenceDiagram
 - 大文字小文字を無視して重複を除外する
 - 抽出した名前は `person` として扱う
 
-英語名は `Translations["en"]` に元の名前を保持します。ローマ字からカタカナへ変換できる場合は、語順を逆にしたカタカナ表記を `TargetDisplay` に保持します。
+英語名は `Translations["en"]` に元の名前を保持します。ほかの言語でも、話したとおりの表記と順番で出します。
 
 ## 5. プレースホルダ
 
@@ -180,17 +181,15 @@ OpenAI に渡す翻訳対象テキストは、抽出した surface をプレー�
 表示用の復元は `restoreForLang` で行います。復元候補は次の優先順位で選ばれます。
 
 1. `Translations[langID]`
-2. `TargetDisplay`
+2. 名を先に書く言語（英語、タイ語）では `GivenFirst`
 3. `RomanizedText`
 4. `Surface`
 
 翻訳結果の表示用 `translatedText` は、翻訳先言語 ID で `restoreForLang` を実行して作ります。バックトランスレーション表示用 `backTranslation` は、翻訳元言語 ID で `restoreForLang` を実行して作ります。どちらも復元後に `stripOuterQuotes` を実行します。
 
-TTS 用の復元は `restoreWithRomanized` で行います。プレースホルダごとに `RomanizedText` があればそれを使い、なければ `Surface` を使います。TTS 用の `ttsText` は翻訳結果の raw text から作ります。
+TTS 用の復元は `restoreWithRomanized` で行います。表示と同じく翻訳先の言語の順番にし、`GivenFirst`（名を先に書く言語だけ）、`RomanizedText`、`Surface` の順に使います。TTS 用の `ttsText` は翻訳結果の raw text から作ります。
 
 ローマ字化はカタカナ読みを ASCII の Hepburn 風表記へ変換し、先頭を大文字化します。長音記号は落とし、`aa`, `ii`, `uu`, `ee`, `oo`, `ou` は短い母音へ畳み込みます。変換できない文字がある場合、その entry の `RomanizedText` は設定されません。
-
-英語自己紹介名では、ローマ字からカタカナへ変換できる場合に `TargetDisplay` を設定します。この変換では単語順を逆にしてからカタカナ化します。
 
 ## 9. エラー処理
 
@@ -223,3 +222,16 @@ Kagome tokenizer の初期化や固有名詞抽出に失敗した場合、`runPr
 - [architecture.md](architecture.md)
 - [translation-flow.md](translation-flow.md)
 - [api.md](api.md)
+
+## 11. 姓と名の順番
+
+| 話した名前 | 翻訳先 | 順番 | 例 |
+| --- | --- | --- | --- |
+| 日本語の姓名 | 英語、タイ語 | 名、姓 | 田中太郎 → Taro Tanaka |
+| 日本語の姓名 | 中国語、韓国語、ベトナム語 | 姓、名 | 田中太郎 → Tanaka Taro |
+| ほかの言語の名前 | すべて | 話したとおり | Shin Arita → 日本語でも名、姓の順 |
+
+- 入れ替えるのは、姓と名を見分けられたときだけです。辞書で姓と名がこの順に並ぶとき、姓の後に短いカタカナが続くとき、話した人の自己紹介の中にあるときです
+- 自己紹介として扱うのは、「私の名前は〇〇です」「私は〇〇と申します」の形だけです（「名前は〇〇です」だけでは、店や会社の名前かもしれないためです）。「有田新」のように、辞書に名がなく、姓が地名になっている名前のためです。「京都市」「博多駅」「田中商店」は名前として扱いません
+- 名の続きかもしれない1文字が後にあるとき（佐藤陽葵の「葵」）は、入れ替えません
+- プレースホルダにならなかった名前（ひらがなの名前など）の順番は、翻訳、逆翻訳、写真の prompt に書いた同じ決まりで、OpenAI に任せます（`backend/nameorder.go`）
