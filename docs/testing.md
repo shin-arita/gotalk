@@ -54,6 +54,7 @@ go test ./...
 - 文字起こしで判定した言語と `speaker` から翻訳元を決められること（中国語の2つの組、判定なし、混ざった言語を含む。`TestResolveSpokenLanguage`）
 - `callTranscribe` が送る項目と、非 200、invalid JSON、transport error を扱うこと（`TestCallTranscribe_*`）
 - 読み上げが、手元の偽の WebSocket サーバーを相手に、成功、エラー、途中の切断、deadline、中断を扱うこと（`backend/tts_test.go`）
+- 訳に文の一部が欠けたとき（名前だけになったときなど）、1回だけ訳し直すこと、やり直しても欠けていればそれ以上は呼ばないこと、欠けていなければ呼ぶ回数が増えないこと（`backend/wholetext_test.go`）
 - 姓と名の順番：言語ごとの順番、見分けられないときに入れ替えないこと、地名や会社名を名前としないこと、prompt の決まり、日本語に訳すときの名前のカタカナの決まり（`backend/nameorder_test.go`）
 - ステージングの合言葉と期限付きの印：偽物・期限切れ・別の合言葉の印では OpenAI を呼ばないこと、本番では求めないこと（`backend/staging_test.go`）
 - 1回の最大の費用と使用量からの費用、残りが1回分のときに同時の4つのうち1つだけが通ること、月末の前 10 分は両方の月に数えること（`backend/cost_test.go`、`backend/ratelimit_test.go`）
@@ -107,7 +108,7 @@ Frontend のテストファイルは次のとおりです。
 | `frontend/src/pages/InterpreterPage.keptMic.test.tsx` | 10 回続けて録音しても（間に読み上げをはさんでも）`getUserMedia` は1回、読み上げの `AudioContext`（`resume()` をタップの中で `fetch` の前に呼ぶ、`resume()` の拒否と `running` でないとき、古い `resume()` の拒否、見張りのタイマー、`decodeAudioData` と `start()` の失敗）、マイクの音が来ないときの検出、`?diag` のときの「コピー」の JSON、使っていないマイクを閉じること（30 秒、録音と読み上げの間は閉じない、`hidden` ではすぐ閉じる）、iPhone で音声認識を使わず、声の大きさで棒グラフを動かし、録音を送ること |
 | `frontend/src/App.keptMic.test.tsx` | 言語の選択の画面に戻るとマイクを閉じ、もう一度選んで録音すると開き直すこと |
 | `frontend/src/pages/InterpreterPage.recordingOverlay.test.tsx` | 録音中の画面（PR B）：押した国旗の言語の1言語の案内と、下のボタン（starting は × とキャンセル、recording は ■ と停止）、画面のどこをタップしても1回だけ止めること、starting の間の本体のタップは何もしないこと、× の取り消し（`abort('cancel')`）、click shield（消えた後の 400ms はタップを受け止める。jsdom は hit test と `inert` をしないので、テストの `tapAt()` で一番上に重なる要素に click を届ける）、話した文字だけを出し、録音中に `/api/translate` を呼ばないこと（入力中の翻訳はしない）、末尾へのスクロール、棒グラフ、中断と失敗で消えること、`inert` とフォーカス、読み上げの時間の記録（`tts_tap` から `tts_started` まで） |
-| `frontend/src/pages/InterpreterPage.textInput.test.tsx` | 原文の入力と編集（GOTALK-6）：原文が空でも押せること（`aria-label` は「入力」）、タップの処理の中でのフォーカス、透明な覆い（`edit-confirm-shield`）のタップで確定し、そのタップで国旗、題名、読み上げが動かないこと（テストの `tapAt()` で、原文のカードの外へのタップを覆いに届ける）、原文のカードの余白と鉛筆のボタンの位置のタップ、Enter と日本語の入力の変換の Enter、Escape、`blur`、録音中と翻訳中に押せないこと、`language_mismatch`。フォーカスがないまま編集の状態になったときの確定（PR #37 の UU1）、中断のときの編集の扱い（`hidden` では続け、`pagehide`、`pageshow`、`unmount` では取り消す。UU2） |
+| `frontend/src/pages/InterpreterPage.textInput.test.tsx` | 原文の入力と編集（GOTALK-6）：原文が空でも押せること（`aria-label` は「入力」）、タップの処理の中でのフォーカス、`textarea` の外のタップで確定し、そのタップで国旗、題名、読み上げが動かないこと（テストの `tapAt()` で、ボタンの上のタップを下の要素に届ける）、`textarea` に重なる透明な覆いを出さず、`textarea` の上のタップの既定の動きを止めないこと、原文のカードの余白と鉛筆のボタンの位置のタップ、Enter と日本語の入力の変換の Enter、Escape、`blur`、録音中と翻訳中に押せないこと、`language_mismatch`。フォーカスがないまま編集の状態になったときの確定（PR #37 の UU1）、中断のときの編集の扱い（`hidden` では続け、`pagehide`、`pageshow`、`unmount` では取り消す。UU2） |
 | `frontend/src/pages/InterpreterPage.photo.test.tsx` | 写真の翻訳（GOTALK-7）：カメラのボタンの位置と押せるとき（`idle` と `ready` だけ）、タップの処理の中で `input` の `click()` を呼ぶこと、編集の間にその位置をタップすると写真を選ぶ画面を開かずに確定すること、取り消し、`input` を空に戻すこと。前処理（偽の `createImageBitmap` と canvas。向きの指定、長辺 1280px、拡大しない、品質 0.8、超えたら 0.6 で1回、それでも超えたら送らずに `photo_too_large`）、前処理の途中は `processing` で国旗、鉛筆、カメラ、読み上げのボタンが押せないこと、`/api/photo` に送る `image` と `languages`。`createImageBitmap()` と `toBlob()` の失敗と `null` で `photo_load_failed`（`close()` と canvas の片付けも行う）、`fetch` のネットワークの失敗は `generic_error`、65 秒の時間切れは `request_timeout`。前処理の途中の `pagehide`、戻る、外れるで送らず、そのそれぞれの後に前処理が失敗しても文言も状態も変えないこと（外れた後の警告も出ないこと）、`hidden` では続けること、問い合わせの途中の `pagehide` の後の失敗で文言を出さないこと。前処理か問い合わせの途中に `pagehide` → `pageshow`（persisted）と進み、新しい写真を始めてから古い処理が終わる（前処理の成功と失敗、問い合わせの成功と失敗）ときに、古い処理の結果、文言、片付けが新しい処理の状態、文言、有効な問い合わせの番号を妨げないこと（PR #39 の WW2）。`no_text_found`、`photo_too_much_text`、413（Backend の JSON と nginx の HTML）、504 の文言を選んだ2言語で出すこと。成功の表示（原文のカード、1組ずつの表示、逆翻訳の欄を出さない）、`ttsText` の読み上げ、500 文字を超える `ttsText`、履歴の1件（`other` のときの日付の表示の言語）、写真の行を消すとき（国旗、編集の確定、次の写真） |
 | `frontend/src/pages/InterpreterPage.ttsGuard.test.tsx` | `handleSpeak` の守り（`useKeptAudioSession` を差し替えて、`ready` で録音のセッションが残っている状態を作る） |
 | `frontend/src/pages/InterpreterPage.ttsCache.test.tsx` | 読み上げの音声を取っておくこと（GOTALK-2）：同じ翻訳を2回読むと `/api/tts` と `decodeAudioData` は1回で、鳴らすのは2回（2回目は `tts_cache_hit`）、録音し直す、編集して訳し直す、文字を入力して訳すと新しい文字で `/api/tts` を呼ぶこと、訳し直しで同じ `ttsText` が返ったときは呼ばないこと、`/api/tts` の失敗と時間切れ（応答を待つ途中と、本文の受け取りの途中。本文の受け取りの途中は PR #38 の VV4）、`decodeAudioData` の失敗、変換の確認より前の `hidden` の後は取っておかないこと、`decodeAudioData` の途中で時間切れになったときは、その回は鳴らすが取っておかないこと（PR #38 の VV3）、取っておいた後の `resume()` の拒否と `running` でないとき、`AudioBufferSourceNode` の `start()` の失敗、見張りのタイマー、中断（`hidden`、`pagehide`）、読み上げの途中に原文の編集を確定して訳し直しで同じ `ttsText` が返ったとき、読み上げの途中の `pagehide` と `pageshow`（persisted。bfcache から戻ったとき）の後も取っておいた音声を使うこと（PR #38 の VV2）、画面を付け直すと使わないこと |
@@ -263,6 +264,17 @@ PR A の「閉じずに使い回す」を、「会話の間は使い回し、使
    - 期待値：読み上げがふつうの音量で最後まで鳴り、次も録音できる
 6. 話して翻訳した後、30 秒たつ前に鉛筆のボタンを押す。文字になった文を直して訳し直し、読み上げてから、もう一度話す
    - 期待値：鉛筆を押すとオレンジ色の点が消え、訳し直しと読み上げの後も消えたまま。次も録音できる
+
+#### 編集の間のカーソルの実機の確認
+
+自動テストと、パソコンのブラウザでは確かめられません。iPhone の Safari と Chrome で、次を確かめます。
+
+1. 話して翻訳した後、鉛筆のボタンを押し、文の途中を長押しして動かす
+   - 期待値：カーソルが好きな位置に動く
+2. そのまま国旗をタップする
+   - 期待値：編集が終わるだけで、録音は始まらない。もう一度タップすると録音が始まる
+3. もう一度鉛筆のボタンを押し、文を直して、画面の下の何もない所をタップする
+   - 期待値：確定して訳し直す
 
 #### PR B（録音中の画面）の実機の確認
 

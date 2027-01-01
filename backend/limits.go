@@ -43,7 +43,8 @@ const (
 
 	// Maximum OpenAI calls for one request (docs/rate-limit-design.md 5.4).
 	//   - translation: protected path = translation + retry + back-translation + retry; unprotected
-	//     path = translation (with language detection) + back-translation. The protected path
+	//     path = translation (with language detection) + back-translation, and both again when a part
+	//     of the text was left out (backTranslateWhole). The protected path
 	//     falls back to the unprotected one only before its first OpenAI call, so the maximum is
 	//     the larger of the two, not their sum.
 	//   - /api/interpret without a transcript adds one transcription (it also detects the language).

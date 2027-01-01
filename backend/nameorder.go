@@ -43,7 +43,7 @@ func pairNameOrderRule(a, b string) string {
 const (
 	properNounRule = "Proper nouns that DO appear in the input must NOT be semantically translated; keep the original form or romanize phonetically."
 	// nameInJapanese makes a name readable, and readable aloud, to a Japanese listener.
-	nameInJapanese = "Exception, when the target language is ja: write a person's name in katakana as it is pronounced, with ・ between its parts (example: Michael Jackson → マイケル・ジャクソン). " +
+	nameInJapanese = "Exception, when the target language is ja: write a person's name in katakana as it is pronounced, with ・ between its parts, and translate the rest of the sentence as usual (example: My name is Michael Jackson → 私の名前はマイケル・ジャクソンです). " +
 		"Keep a name written in Chinese characters as it is, and never guess the Chinese characters of a name. This is only for people: keep the usual form of company, brand and product names."
 )
 

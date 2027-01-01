@@ -261,15 +261,15 @@ describe('InterpreterPage photo: camera button (GOTALK-7 6.1.1)', () => {
     await act(async () => { fireEvent.click(editButton()) })
     expect(textarea()).not.toBeNull()
     expect(cameraButton()).toBeDisabled()
-    expect(cameraButton()).toHaveClass('source-card__camera--editing')
-    expect(css()).toMatch(/\.source-card__camera--editing\s*\{[^}]*pointer-events:\s*none;/)
+    expect(cameraButton().closest('.interpreter-page--editing')).not.toBeNull()
+    expect(css()).toMatch(/\.interpreter-page--editing button\s*\{[^}]*pointer-events:\s*none;/)
     await act(async () => { fireEvent.change(textarea()!, { target: { value: '駅はどこですか' } }) })
     // jsdom は pointer-events をしないので、その位置のタップが届く原文のカードをタップする
     await act(async () => { fireEvent.mouseDown(sourceCard()); fireEvent.click(sourceCard()) })
     expect(textarea()).toBeNull()
     expect(fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]) === '/api/translate')).toHaveLength(1)
     expect(inputClick).not.toHaveBeenCalled()
-    expect(cameraButton()).not.toHaveClass('source-card__camera--editing')
+    expect(cameraButton().closest('.interpreter-page--editing')).toBeNull()
   })
 
   it('does nothing when the picker is canceled (no file)', async () => {

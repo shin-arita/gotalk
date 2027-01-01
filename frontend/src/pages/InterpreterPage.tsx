@@ -979,22 +979,19 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
     if (e.key === 'Escape') changeEditing(false)
   }
 
-  // 編集の間の透明な覆いのタップ。確定（blur の handler の handleEditConfirm）のほかに何も起こさない。
-  // mousedown の既定の動き（フォーカスの移動）を止めるのは、click の前に blur で覆いが消えて、
-  // click が下の要素（国旗など）に届かないようにするため
-  const handleEditShieldMouseDown = (e: React.MouseEvent) => {
-    e.preventDefault()
+  // 編集の間に、textarea の外をタップしたとき。確定（blur の handler の handleEditConfirm）のほかに何も起こさない。
+  // 画面の一番上の要素で、下の要素（国旗など）より先に受けて止める。textarea に重なる透明な覆いは使わない。
+  // 覆いがあると、iPhone の Safari で、長押ししてカーソルを動かせなくなるため（docs/ui.md の 7 章）。
+  // mousedown の既定の動き（フォーカスの移動）を止めるのは、click の前に blur で確定して、
+  // click が下の要素に届かないようにするため
+  const handleEditOutsideMouseDown = (e: React.MouseEvent) => {
+    if (e.target !== editRef.current) e.preventDefault()
   }
 
-  const handleEditShieldTap = (e: React.MouseEvent) => {
+  const handleEditOutsideTap = (e: React.MouseEvent) => {
+    if (e.target === editRef.current) return
     e.preventDefault()
     e.stopPropagation()
-    confirmEditFromTap()
-  }
-
-  // 編集の間に、原文のカードの textarea の外（余白と鉛筆のボタンの位置）をタップしたときも確定する
-  const handleSourceCardTap = (e: React.MouseEvent) => {
-    if (!isEditing || e.target === editRef.current) return
     confirmEditFromTap()
   }
 
@@ -1069,7 +1066,11 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
   }
 
   return (
-    <main className="interpreter-page">
+    <main
+      className={`interpreter-page${isEditing ? ' interpreter-page--editing' : ''}`}
+      onMouseDownCapture={isEditing ? handleEditOutsideMouseDown : undefined}
+      onClickCapture={isEditing ? handleEditOutsideTap : undefined}
+    >
       <header className="interpreter-header" inert={underlayInert}>
         <h1 className="interpreter-title" onClick={handleBack} role="button" aria-label="トップ画面へ戻る">GoTalk</h1>
       </header>
@@ -1121,10 +1122,10 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
       )}
 
       <div className="page-content" inert={underlayInert}>
-        <div className={`source-card${isEditing ? ' source-card--editing' : ''}`} onClick={handleSourceCardTap}>
+        <div className="source-card">
           <button
             type="button"
-            className={`source-card__camera${isEditing ? ' source-card__camera--editing' : ''}`}
+            className="source-card__camera"
             onClick={handleCameraTap}
             disabled={!canTakePhoto}
             aria-label="写真から翻訳"
@@ -1149,7 +1150,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
           )}
           <button
             type="button"
-            className={`source-card__edit${isEditing ? ' source-card__edit--editing' : ''}`}
+            className="source-card__edit"
             onClick={handleEditStart}
             disabled={!canEdit}
             aria-label={recognizedText ? '編集' : '入力'}
@@ -1256,10 +1257,6 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
           })}
         />
       </div>}
-
-      {isEditing && (
-        <div className="edit-confirm-shield" onMouseDown={handleEditShieldMouseDown} onClick={handleEditShieldTap} aria-hidden="true" />
-      )}
 
       {overlayVisible && (
         <div
