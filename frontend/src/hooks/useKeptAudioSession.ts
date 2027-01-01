@@ -94,7 +94,10 @@ export interface AudioSession {
 export const RECORDER_STOP_TIMEOUT_MS = 10_000
 
 interface SpeechRecognitionEvent {
-  readonly results: { readonly length: number; readonly [i: number]: { readonly [j: number]: { readonly transcript: string } } }
+  readonly results: {
+    readonly length: number
+    readonly [i: number]: { readonly isFinal?: boolean; readonly [j: number]: { readonly transcript: string } }
+  }
 }
 
 interface SpeechRecognitionErrorEvent {
@@ -126,6 +129,19 @@ function getSupportedMimeType(): string {
 
 function errorName(e: unknown): string {
   return e instanceof Error || e instanceof DOMException ? e.name : typeof e
+}
+
+// 音声認識の結果を1つの文字にする。話の間（ま）で確定した結果の後には、空白を1つ入れる。iPhone は、次の結果の前に
+// 空白も句点も付けないので、そのままつなぐと、前の文の最後と次の文の最初が1つの語になる（JacksonWhere）。
+// 句点は入れない（文の途中で間が空くこともあるため）。まだ確定していない結果は、語の途中で分かれることがあるので、そのままつなぐ
+function joinTranscripts(results: SpeechRecognitionEvent['results']): string {
+  let transcript = ''
+  for (let i = 0; i < results.length; i++) {
+    const next = results[i][0].transcript
+    const needsSpace = i > 0 && results[i - 1].isFinal === true && /\S$/.test(transcript) && /^\S/.test(next)
+    transcript += needsSpace ? ` ${next}` : next
+  }
+  return transcript
 }
 
 // 診断の情報をメモリの上に残す数
@@ -371,10 +387,7 @@ export function createKeptAudioSession(initialCallbacks: AudioSessionCallbacks):
       recognition.continuous = true
       recognition.onresult = (event) => {
         if (!isActive(s.id)) return
-        let transcript = ''
-        for (let i = 0; i < event.results.length; i++) {
-          transcript += event.results[i][0].transcript
-        }
+        const transcript = joinTranscripts(event.results)
         s.diag.recognition.hadResult = true
         s.diag.recognition.chars = transcript.length
         callbacks().onTranscript(transcript)

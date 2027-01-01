@@ -101,7 +101,7 @@ Frontend の音声処理は、画面の `frontend/src/pages/InterpreterPage.tsx`
 | `speechCode` | タップされた国旗の `Language.speechCode` を `recognition.lang` に設定します。 |
 | `interimResults` | `true` に設定し、途中の認識結果も `onresult` で受け取ります。 |
 | `continuous` | `true` に設定し、継続的に認識結果を受け取ります。 |
-| `onresult` | 自分のセッションが有効な場合だけ、`event.results` 全体を走査し、各 result の `transcript` を連結して `onTranscript` で画面に渡します。画面は `recognizedTextRef.current` と `recognizedText` を更新し、`hasLiveTranscriptRef.current` を `true` にします。 |
+| `onresult` | 自分のセッションが有効な場合だけ、`event.results` 全体を走査し、各 result の `transcript` を連結して `onTranscript` で画面に渡します。確定した result（`isFinal`）の後に空白がないときは、空白を1つ入れます（iPhone は話の間で区切った result の間に空白も句点も付けないため）。画面は `recognizedTextRef.current` と `recognizedText` を更新し、`hasLiveTranscriptRef.current` を `true` にします。 |
 | `onend` | 自分のセッションが有効で、画面の状態が `recording` で、止める指示が出ていない場合だけ、`recognition.start()` を再実行します。再開に失敗した場合は無視します。 |
 | `onerror` | 自分のセッションが有効な場合だけ、エラーの種類を診断のログに残します。録音は続けます。 |
 | `start` | `recognition.start()` を実行します。失敗した場合は無視し、録音は継続します。 |
