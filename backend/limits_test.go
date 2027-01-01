@@ -488,7 +488,7 @@ func TestResponsesAPI_InputSizeFor500Characters(t *testing.T) {
 
 func TestMaxOpenAICalls(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
-	if maxTranslateRequestCalls != 4 || maxInterpretRequestCalls != 5 || maxTTSRequestCalls != 1 || maxTranslationRetries != 1 {
+	if maxTranslateRequestCalls != 4 || maxInterpretRequestCalls != 5 || maxTTSRequestCalls != 2 || maxTranslationRetries != 1 {
 		t.Fatalf("limits changed: translate=%d interpret=%d tts=%d retries=%d",
 			maxTranslateRequestCalls, maxInterpretRequestCalls, maxTTSRequestCalls, maxTranslationRetries)
 	}
@@ -538,7 +538,7 @@ func TestMaxOpenAICalls(t *testing.T) {
 	})
 
 	t.Run("tts", func(t *testing.T) {
-		f := newFakeRealtime(t, speechEvents("hello", []byte{1, 0})...)
+		f := newFakeRealtime(t, speechEvents("bye", []byte{1, 0})...)
 		rec := postJSON(ttsHandler, "/api/tts", `{"text":"hello"}`)
 		if rec.Code != http.StatusOK || len(f.requests()) != maxTTSRequestCalls {
 			t.Fatalf("status=%d calls=%d", rec.Code, len(f.requests()))

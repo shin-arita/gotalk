@@ -435,7 +435,7 @@ Frontend は、読み上げを `AudioContext` で鳴らします。マイクを�
 | `tts_cache_hit:ms=<音声の長さ（ms、整数）>` | 取っておいた音声を使うとき（`tts_response`、`tts_downloaded`、`tts_decoded` の代わり） |
 | `tts_started` | `AudioBufferSourceNode` の `start()` の直後 |
 
-`/api/tts` が失敗したとき（503 など）は、`tts_tap` と `tts_response:status=<HTTP の状態>` までが残ります。Backend は、`/api/tts` の成功のときに、`tts: runes=<入力の文字数> bytes=<音声の大きさ> openai_ms=<OpenAI への HTTP の呼び出しから音声の本体を読み終わるまでの時間>` をログに出します（読み上げの本文は出しません。失敗のときは今までどおり `TTS error` だけです）。
+`/api/tts` が失敗したとき（503 など）は、`tts_tap` と `tts_response:status=<HTTP の状態>` までが残ります。Backend は、`/api/tts` の成功のときに、`tts: runes=<入力の文字数> bytes=<音声の大きさ> openai_ms=<OpenAI への HTTP の呼び出しから音声の本体を読み終わるまでの時間。読み直したときは合計> readings=<読んだ回数> spoken_match=<返す音声が元の文と合ったか>` をログに出します（読み上げの本文は出しません。失敗のときは今までどおり `TTS error` だけです）。
 
 `/api/tts` の呼び出し、`decodeAudioData`、`start()` に失敗した場合は、ログだけ残して `ready` に戻します（`ApiError` で文言があるときだけ文言を出します）。`speaking` の間に画面が隠れた場合やページを離れた場合は、読み上げを止めて `ready` に戻します（[6.6 中断のときの状態](#66-中断のときの状態)）。画面が外れるときは、読み上げを止めた後に、読み上げ用の `AudioContext` を `close()` し、取っておいた読み上げの音声を捨てます。
 

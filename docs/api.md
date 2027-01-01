@@ -146,7 +146,7 @@ OpenAI を使う4つの API（`/api/interpret`、`/api/translate`、`/api/tts`�
 | `/api/translate` | 4 回 | 固有名詞保護の経路：翻訳、その再試行、バックトランスレーション、その再試行（再試行はそれぞれ1回まで）。保護しない経路は2回（言語判定を含む翻訳、バックトランスレーション） |
 | `/api/interpret`（`transcript` なし） | 5 回 | 文字起こし（言語判定を兼ねる）、翻訳の処理（最大4回） |
 | `/api/interpret`（`transcript` あり） | 4 回 | 翻訳の処理（最大4回） |
-| `/api/tts` | 1 回 | TTS |
+| `/api/tts` | 2 回 | TTS、読み直し（読んだ文が元の文と違うときだけ） |
 | `/api/photo` | 1 回 | 写真の文字の読み取りと翻訳（再試行しない） |
 
 1回の Responses API の呼び出しに送る入力全体（固定の prompt、固有名詞の置換の後のテキスト、再試行の prompt を含む）の大きさは、次の2つに分けて確かめています（[rate-limit-design.md](rate-limit-design.md) の 5.3）。
@@ -401,7 +401,7 @@ Request 例:
 
 OpenAI Realtime API から返った PCM に WAV のヘッダを付けて、`audio/wav` として返します。提供元は `TTS_PROVIDER`（今は `openai` だけ）で選びます。提供元を替えると Content-Type も変わりえますが、Frontend は `decodeAudioData` で形式を判定するので変更は要りません。
 
-OpenAI Realtime API へは、WebSocket で `response.create` を1回送ります。会話用のモデルなので、文をそのまま読むこと、答えないことを `instructions`（`ttsInstructions`）で指示します。主な値は次のとおりです。
+OpenAI Realtime API へは、WebSocket で `response.create` を1回送ります。モデルが返す「読んだ文」が元の文と違うとき（言葉が抜けたときなど）は、1回だけ読み直します（`synthesizeWhole`）。元の文に数字があるとき（読みの書き方が変わるため）と、1回目に6秒を超えたときは、読み直しません。2回目は6秒で打ち切り、失敗したら1回目の音声を返します。2回とも違うときは、長いほうを返します。会話用のモデルなので、文をそのまま読むこと、答えないことを `instructions`（`ttsInstructions`）で指示します。主な値は次のとおりです。
 
 | Field | 値 |
 | --- | --- |
@@ -701,7 +701,7 @@ Responses API 呼び出しでは、request body に `model`、`input`、`reasoni
 
 `OPENAI_VISION_MODEL` と `OPENAI_VISION_REASONING_EFFORT` は、`docker-compose.yml` が backend に渡していません。そのため、Compose で起動した Backend（本番とステージングを含む）は、未設定時の値（`gpt-6-luna`、`none`）で動きます。
 
-Realtime API 呼び出し（`openAIRealtimeTTS`）では、`response.done` の `status` が `completed` で、音声がある場合だけを成功とします。`error` イベント、`completed` 以外の `status`、途中の切断、10 MiB を超える音声は `tts failed` になります（支出上限と rate limit の `code` は、HTTP のエラーと同じ応答に変換します）。モデルが返す「読んだ文」と元の文が一致したかどうかだけを、ログに `spoken_match=yes/no/unknown` と出します（文そのものは出しません）。
+Realtime API 呼び出し（`openAIRealtimeTTS`）では、`response.done` の `status` が `completed` で、音声がある場合だけを成功とします。`error` イベント、`completed` 以外の `status`、途中の切断、10 MiB を超える音声は `tts failed` になります（支出上限と rate limit の `code` は、HTTP のエラーと同じ応答に変換します）。モデルが返す「読んだ文」と元の文が一致したかどうかだけを、ログに `spoken_match=yes/no/unknown`、読んだ回数を `readings` と出します（文そのものは出しません）。
 
 ## 12. 関連ドキュメント
 
