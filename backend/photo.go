@@ -177,7 +177,7 @@ func callOpenAIVision(ctx context.Context, apiKey string, vr visionRequest) (str
 	for _, item := range result.Output {
 		for _, c := range item.Content {
 			if c.Type == "output_text" {
-				return c.Text, nil
+				return dropBrokenRunes(c.Text), nil
 			}
 		}
 	}
@@ -413,7 +413,7 @@ func photoHandler(w http.ResponseWriter, r *http.Request) {
 	srcLangs := make([]string, len(lines))
 	tgtLangs := make([]string, len(lines))
 	for i, l := range lines {
-		l.Translation = dropJapaneseTitles(LangInfo{ID: l.SourceLanguage}, l.Source, l.Translation)
+		l.Translation = neutralThai(LangInfo{ID: l.TargetLanguage}, l.Source, dropJapaneseTitles(LangInfo{ID: l.SourceLanguage}, l.Source, l.Translation))
 		lines[i] = l
 		sources[i] = l.Source
 		translations[i] = l.Translation
