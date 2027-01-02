@@ -50,13 +50,13 @@ func testSettings(t *testing.T) limitSettings {
 
 func testLimiter(t *testing.T) *limiter { return newLimiter(testSettings(t), newTestClock().now) }
 
-func savedQuota(t *testing.T, path string) quotaState {
+func savedQuota(t *testing.T, path string) quotaRecord {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var s quotaState
+	var s quotaRecord
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestQuota_PersistsAndResets(t *testing.T) {
 	if _, err := q.reserve(4); err != nil {
 		t.Fatal(err)
 	}
-	if got := savedQuota(t, path); !reflect.DeepEqual(got, quotaState{"2027-01-10", 4, map[string]int{"2027-01": 4}}) {
+	if got := savedQuota(t, path); !reflect.DeepEqual(got, quotaRecord{"2027-01-10", 4, map[string]int{"2027-01": 4}, 4 * nanoPerUnit, map[string]int64{"2027-01": 4 * nanoPerUnit}}) {
 		t.Fatalf("saved %+v", got)
 	}
 
@@ -146,7 +146,7 @@ func TestQuota_PersistsAndResets(t *testing.T) {
 	if _, err := q.reserve(1); err != nil {
 		t.Fatal(err)
 	}
-	if got := savedQuota(t, path); !reflect.DeepEqual(got, quotaState{"2027-01-11", 1, map[string]int{"2027-01": 11}}) {
+	if got := savedQuota(t, path); !reflect.DeepEqual(got, quotaRecord{"2027-01-11", 1, map[string]int{"2027-01": 11}, 1 * nanoPerUnit, map[string]int64{"2027-01": 11 * nanoPerUnit}}) {
 		t.Fatalf("saved %+v", got)
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
@@ -165,10 +165,12 @@ func TestQuota_FailClosed(t *testing.T) {
 	}
 	for name, content := range map[string]string{
 		"empty": "", "not JSON": "x", "bad date": `{"date":"today","used":1}`, "no date": `{"used":1}`,
-		"negative":       `{"date":"2027-01-10","used":-1,"months":{"2027-01":1}}`,
-		"no months":      `{"date":"2027-01-10","used":1}`,
-		"bad month":      `{"date":"2027-01-10","used":1,"months":{"January":1}}`,
-		"negative month": `{"date":"2027-01-10","used":1,"months":{"2027-01":-1}}`,
+		"negative":        `{"date":"2027-01-10","used":-1,"months":{"2027-01":1}}`,
+		"no months":       `{"date":"2027-01-10","used":1}`,
+		"bad month":       `{"date":"2027-01-10","used":1,"months":{"January":1}}`,
+		"negative month":  `{"date":"2027-01-10","used":1,"months":{"2027-01":-1}}`,
+		"too large":       `{"date":"2027-01-10","used":9223372036854775807,"months":{"2027-01":1}}`,
+		"too large month": `{"date":"2027-01-10","used":1,"months":{"2027-01":9223372036854775807}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLog(t)
@@ -371,12 +373,12 @@ func TestQuota_Settle(t *testing.T) {
 	}
 	r, _ := q.reserve(10)
 	r.settle(2*nanoPerUnit+1, nil)
-	check("rounded up", 3)
+	check("the saved units are rounded up", 3)
 	r.settle(2*nanoPerUnit+1, nil)
 	check("settled twice", 3)
 	r, _ = q.reserve(10)
 	r.settle(0, errNoUsage)
-	check("no usage keeps the reservation", 13)
+	check("no usage keeps the reservation, and only the sum is rounded", 13)
 	r, _ = q.reserve(1)
 	r.settle(3*nanoPerUnit, nil)
 	check("more than reserved is counted", 16)
@@ -400,6 +402,86 @@ func TestQuota_Settle(t *testing.T) {
 	r.settle(1*nanoPerUnit, nil)
 	if s := savedQuota(t, path); s.Used != 1 || s.Months["2027-01"] != 23 {
 		t.Fatalf("saved %+v", s)
+	}
+}
+
+// Small costs are added as they are. Rounding each call up counted them as up to 1 unit each.
+func TestQuota_AddsFractions(t *testing.T) {
+	clock := newTestClock()
+	path := filepath.Join(t.TempDir(), "quota.json")
+	q := newQuota(path, 2, 1000, clock.now)
+	for i := range 20 {
+		if i%5 == 0 {
+			q = newQuota(path, 2, 1000, clock.now) // a restart keeps the fraction
+		}
+		r, err := q.reserve(1)
+		if err != nil {
+			t.Fatalf("call %d: %v", i+1, err)
+		}
+		r.settle(nanoPerUnit/20, nil)
+	}
+	if got := savedQuota(t, path); got.UsedNano != nanoPerUnit || got.Used != 1 || got.Months["2027-01"] != 1 {
+		t.Fatalf("saved %+v want exactly 1 unit", got)
+	}
+	// The limit still holds for what a call could cost, not only for what was used.
+	r, err := q.reserve(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.settle(1, nil)
+	var qe *quotaError
+	if _, err := q.reserve(1); !errors.As(err, &qe) || qe.used != 2 {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+// The file of an earlier version has only whole units. They go on as they are.
+func TestQuota_SavedUnits(t *testing.T) {
+	for name, tc := range map[string]struct {
+		content  string
+		day, jan int64
+	}{
+		"earlier version":  {`{"date":"2027-01-10","used":7,"months":{"2027-01":20}}`, 7 * nanoPerUnit, 20 * nanoPerUnit},
+		"this version":     {`{"date":"2027-01-10","used":7,"months":{"2027-01":20},"used_nano":6000001,"months_nano":{"2027-01":19500000}}`, 6_000_001, 19_500_000},
+		"changed by hand":  {`{"date":"2027-01-10","used":9,"months":{"2027-01":30},"used_nano":6000001,"months_nano":{"2027-01":19500000}}`, 9 * nanoPerUnit, 30 * nanoPerUnit},
+		"negative exact":   {`{"date":"2027-01-10","used":0,"months":{"2027-01":0},"used_nano":-5,"months_nano":{"2027-01":-5}}`, 0, 0},
+		"no exact a month": {`{"date":"2027-01-10","used":7,"months":{"2027-01":20},"used_nano":6500000}`, 6_500_000, 20 * nanoPerUnit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "quota.json")
+			if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := newQuota(path, 100, 100, newTestClock().now).reserve(1); err != nil {
+				t.Fatal(err)
+			}
+			got := savedQuota(t, path)
+			if got.UsedNano != tc.day+nanoPerUnit || got.MonthsNano["2027-01"] != tc.jan+nanoPerUnit {
+				t.Errorf("saved %+v want %d and %d more than one unit", got, tc.day, tc.jan)
+			}
+		})
+	}
+}
+
+// After a rollback the earlier version reads this file: it needs whole numbers in used and months.
+func TestQuota_EarlierVersionReadsFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "quota.json")
+	r, err := newQuota(path, 100, 100, newTestClock().now).reserve(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.settle(2_410_000, nil)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var earlier struct {
+		Date   string         `json:"date"`
+		Used   int            `json:"used"`
+		Months map[string]int `json:"months"`
+	}
+	if err := json.Unmarshal(b, &earlier); err != nil || earlier.Date != "2027-01-10" || earlier.Used != 3 || earlier.Months["2027-01"] != 3 {
+		t.Fatalf("err=%v read %+v from %s", err, earlier, b)
 	}
 }
 

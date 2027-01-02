@@ -726,7 +726,7 @@ func TestInterpretHandler_TranscriptPath_EmptyAudio(t *testing.T) {
 			transcriptionCalls++
 			return fakeHTTPResponse(http.StatusOK, `{"languages":[{"code":"ja"}],"text":"x"}`), nil
 		}
-		return fakeHTTPResponse(http.StatusOK, openAITextResponse("My name is Arita Shin.")), nil
+		return fakeHTTPResponse(http.StatusOK, openAITextResponse("My name is __GT_PROPN_000__.")), nil
 	})
 	req, err := buildInterpretRequestWithTranscript(
 		[]byte{},

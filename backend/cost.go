@@ -57,7 +57,8 @@ func checkPricedModels() error {
 	return nil
 }
 
-// unitsFor rounds a cost up to quota units.
+// unitsFor rounds a cost up to quota units. Used for the most a call can cost and for a sum, not for
+// what each call did cost: most calls cost far less than one unit.
 func unitsFor(nano int64) int { return int((nano + nanoPerUnit - 1) / nanoPerUnit) }
 
 // responsesMaxUnits is the most a Responses API call can cost. A token is at least one byte, so

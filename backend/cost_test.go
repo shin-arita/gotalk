@@ -111,8 +111,9 @@ func TestQuota_SettledByHandlers(t *testing.T) {
 			return reply("こんにちは", `{"input_tokens":300,"output_tokens":10}`), nil
 		})
 		rec := serve(newMux(newLimiter(s, newTestClock().now)), buildInterpret(t, testRecording, map[string]string{"myLanguage": jaLang, "theirLanguage": enLang}))
-		if got := savedQuota(t, s.quotaFile).Used; rec.Code != http.StatusOK || got != 3 {
-			t.Errorf("status=%d used=%d want 3 (one unit for each call)", rec.Code, got)
+		// 5 seconds of audio, and two calls of 300 input and 10 output tokens.
+		if got := savedQuota(t, s.quotaFile).UsedNano; rec.Code != http.StatusOK || got != 375_000+2*42_500 {
+			t.Errorf("status=%d used=%d want 460000 (the sum of the costs, less than one unit)", rec.Code, got)
 		}
 	})
 }
