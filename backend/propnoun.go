@@ -276,6 +276,18 @@ func isForeignName(surface string, ptype propNounType) bool {
 		(ptype == propNounPerson && len([]rune(surface)) == 1 && strings.Contains(foreignSurnames, surface))
 }
 
+// foreignPlaces are places outside Japan whose Japanese reading is not their usual name (北京 → ペキン).
+var foreignPlaces = map[string]bool{
+	"香港": true, "北京": true, "上海": true, "台北": true, "南京": true, "重慶": true, "広州": true, "深圳": true, "青島": true, "大連": true, "釜山": true, "仁川": true,
+}
+
+// isForeignPlaceOrCountry reports whether the token is a country, Japan too (日本 would become Nippon and
+// 中国 Chugoku), or one of foreignPlaces. Like isForeignName, it is left to OpenAI.
+func isForeignPlaceOrCountry(tok tokenizer.Token) bool {
+	f := tok.Features()
+	return len(f) >= 4 && f[2] == "地域" && f[3] == "国" || foreignPlaces[tok.Surface]
+}
+
 // isProperNoun returns true if the token features indicate 名詞・固有名詞.
 func isProperNounFeatures(features []string) bool {
 	return len(features) >= 2 && features[0] == "名詞" && features[1] == "固有名詞"
@@ -478,7 +490,7 @@ func extractProperNouns(text string) ([]propNounEntry, error) {
 			}
 		}
 
-		if isForeignName(surface, ptype) {
+		if isForeignName(surface, ptype) || (ptype == propNounPlace && isForeignPlaceOrCountry(tok)) {
 			continue
 		}
 

@@ -230,7 +230,7 @@ func callOpenAI(ctx context.Context, apiKey, model, prompt string) (string, erro
 	for _, item := range result.Output {
 		for _, c := range item.Content {
 			if c.Type == "output_text" {
-				if text := strings.TrimSpace(c.Text); text != "" {
+				if text := strings.TrimSpace(dropBrokenRunes(c.Text)); text != "" {
 					return text, nil
 				}
 			}
@@ -509,8 +509,8 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The translation is from srcLang, and the back-translation from tgtLang.
-	translatedText = dropJapaneseTitles(srcLang, transcribedText, translatedText)
-	ttsText = dropJapaneseTitles(srcLang, transcribedText, ttsText)
+	translatedText = neutralThai(tgtLang, transcribedText, dropJapaneseTitles(srcLang, transcribedText, translatedText))
+	ttsText = neutralThai(tgtLang, transcribedText, dropJapaneseTitles(srcLang, transcribedText, ttsText))
 	backTranslation = dropJapaneseTitles(tgtLang, translatedText, backTranslation)
 
 	log.Printf("interpret result: %s -> %s", logLang(srcLang.ID), logLang(tgtLang.ID))
@@ -790,8 +790,8 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The translation is from srcLang, and the back-translation from tgtLang.
-	translatedText = dropJapaneseTitles(srcLang, req.Text, translatedText)
-	ttsText = dropJapaneseTitles(srcLang, req.Text, ttsText)
+	translatedText = neutralThai(tgtLang, req.Text, dropJapaneseTitles(srcLang, req.Text, translatedText))
+	ttsText = neutralThai(tgtLang, req.Text, dropJapaneseTitles(srcLang, req.Text, ttsText))
 	backTranslation = dropJapaneseTitles(tgtLang, translatedText, backTranslation)
 
 	log.Printf("translate result: %s -> %s", logLang(srcLang.ID), logLang(tgtLang.ID))
