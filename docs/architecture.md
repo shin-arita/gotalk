@@ -43,7 +43,11 @@ flowchart LR
 | --- | --- | --- |
 | Frontend | `frontend/src/App.tsx` | 言語選択画面と通訳画面の切り替え |
 | Frontend | `frontend/src/pages/LanguageSelectPage.tsx` | 2 言語の選択 |
-| Frontend | `frontend/src/pages/InterpreterPage.tsx` | 録音、`SpeechRecognition`、写真の選択と前処理、翻訳 API 呼び出し、TTS 再生、履歴表示 |
+| Frontend | `frontend/src/pages/InterpreterPage.tsx` | 画面の状態、写真の選択と前処理、翻訳 API 呼び出し、TTS 再生、履歴表示 |
+| Frontend | `frontend/src/hooks/useKeptAudioSession.ts` | 録音のセッション（`MediaRecorder`、`SpeechRecognition`、音量の取得）と診断の記録 |
+| Frontend | `frontend/src/audio/*.ts` | マイクの持ち方（`keptMic.ts`）、音声認識を使うかの判断（`recognitionSupport.ts`）、録音を WAV に直すこと（`wav.ts`）、音の扱いの宣言（`audioSessionType.ts`） |
+| Frontend | `frontend/src/api.ts` | API の timeout、送る大きさと文字数の上限、エラーの扱い |
+| Frontend | `frontend/src/messages.ts` | 利用者向けの文言（7言語） |
 | Frontend | `frontend/src/languages.ts` | 対応言語と `SpeechRecognition` 用 locale |
 | Backend | `backend/main.go` | API handler、翻訳の OpenAI API 呼び出し、全体の制御 |
 | Backend | `backend/transcribe.go` | 文字起こしの呼び出しと、話した言語（翻訳の向き）の決定 |
@@ -53,7 +57,12 @@ flowchart LR
 | Backend | `backend/ratelimit.go` | 回数の制限（全体の流量、同時の処理数、1日と1か月の枠、IP ごとの制限） |
 | Backend | `backend/photo.go` | `/api/photo` の handler、画像と Structured Outputs の OpenAI 呼び出し（`callOpenAIVision`）、応答の確かめ |
 | Backend | `backend/propnoun.go` | 固有名詞抽出、プレースホルダ保護、復元、検証、リトライ |
-| Backend | `backend/nameorder.go` | 姓と名の順番の決まり（[proper-noun-protection.md](proper-noun-protection.md) の 11 章） |
+| Backend | `backend/nameorder.go`、`backend/japanesename.go` | 姓と名の順番の決まりと、日本人の名前の見分け（[proper-noun-protection.md](proper-noun-protection.md) の 11 章） |
+| Backend | `backend/wholetext.go` | 訳に文の一部が欠けたときの、1回だけのやり直し |
+| Backend | `backend/wav.go` | 受け取る録音の形（WAV）の確かめ |
+| Backend | `backend/languages.go`、`backend/langcodes.go` | 対応言語の表と、ログに出してよい言語コード |
+| Backend | `backend/limits.go` | 入力の上限、処理の deadline、OpenAI の呼び出しの回数の上限 |
+| Backend | `backend/logsafe.go` | 発話の内容を含まないログの部品 |
 | Runtime | `docker-compose.yml` | frontend / backend / frontend-dev / backend-dev の Compose 定義 |
 | Runtime | `docker-compose.staging.yml` | ステージングだけで使う override（`frontend`、`backend` の `mem_limit` と、合言葉の設定） |
 | CI/CD | `.github/workflows/*.yml` | CI、CD、Codex review ラベル運用 |
@@ -203,7 +212,7 @@ sequenceDiagram
   FE->>FE: play audio with AudioContext (keep the decoded audio for the same text)
 ```
 
-マイクはページ全体で1つ持ちます（`frontend/src/audio/keptMic.ts`）。`getUserMedia({ audio: true })` でマイク入力を取得し、録音が終わったときと、画面を離れるとき（裏に回す、戻る、ページを離れる）に閉じ、次の録音で開き直します。録音は `MediaRecorder` で行い、録音ごとに作る `AudioContext` / `AnalyserNode` で音量（RMS）を測ります。通訳の画面は音量を表示には使わず（`onLevel` は何もしません）、診断の `level` にだけ残します。録音中の画面の棒グラフは、音量ではなく音声認識の途中の文字の更新で動きます（[ui.md](ui.md) の「6.1 棒グラフ」）（録音の資源は `frontend/src/hooks/useKeptAudioSession.ts`）。録音と並行してブラウザの `SpeechRecognition` を動かし、認識テキストを表示と、`/api/interpret` に添える `transcript` に使います。録音終了時は、録音音声を `/api/interpret` に送ります。認識テキストがある場合は `transcript` として添え、ない場合は Backend が音声から文字起こしします。ただし、認識テキストがなく、録音のデータが 1024 バイト未満のときは送りません（[speech-flow.md](speech-flow.md) の「8.1 マイクの音が来ないときの検出」）。読み上げは `AudioContext` で鳴らします（[speech-flow.md](speech-flow.md) の「9. TTS」）。
+マイクはページ全体で1つ持ちます（`frontend/src/audio/keptMic.ts`）。`getUserMedia({ audio: true })` でマイク入力を取得し、録音が終わったときと、画面を離れるとき（裏に回す、戻る、ページを離れる）に閉じ、次の録音で開き直します。録音は `MediaRecorder` で行い、録音ごとに作る `AudioContext` / `AnalyserNode` で音量（RMS）を測ります。測った値は診断の `level` に残します。録音中の画面の棒グラフは、音声認識の途中の文字の更新で動き、音声認識を使わないとき（iPhone など）だけ音量（`onLevel`）で動きます（[ui.md](ui.md) の「6.1 棒グラフ」）（録音の資源は `frontend/src/hooks/useKeptAudioSession.ts`）。録音と並行してブラウザの `SpeechRecognition` を動かし、認識テキストを表示と、`/api/interpret` に添える `transcript` に使います。録音終了時は、録音音声を `/api/interpret` に送ります。認識テキストがある場合は `transcript` として添え、ない場合は Backend が音声から文字起こしします。ただし、認識テキストがなく、録音のデータが 1024 バイト未満のときは送りません（[speech-flow.md](speech-flow.md) の「8.1 マイクの音が来ないときの検出」）。読み上げは `AudioContext` で鳴らします（[speech-flow.md](speech-flow.md) の「9. TTS」）。
 
 ## 9. 固有名詞保護の概要
 

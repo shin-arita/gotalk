@@ -65,11 +65,11 @@ sequenceDiagram
 
 Frontend の翻訳処理は `frontend/src/pages/InterpreterPage.tsx` に実装されています。
 
-`startRecording` は、タップされた国旗の言語を `recordingLangRef` に保存し、`MediaRecorder` で録音を開始します。あわせて、その言語の `speechCode` を `recognition.lang` に設定して `SpeechRecognition` を開始します。`interimResults` と `continuous` は有効化されています。`onresult` では認識結果を連結し、`recognizedText` と `recognizedTextRef` を更新し、`hasLiveTranscriptRef` を `true` にします。
+国旗のタップは `handleFlagTap` が受けます。タップされた国旗の言語を `recordingLangRef` に保存し、録音の hook（`frontend/src/hooks/useKeptAudioSession.ts`）の `start(speechCode)` を呼びます。hook は `MediaRecorder` で録音を始め、あわせて `SpeechRecognition` を始めます（`recognition.lang` は `speechCode`。`interimResults` と `continuous` は有効です。iPhone と iPad では始めません）。認識の結果は hook の `onTranscript` で届き、画面が `recognizedText` と `recognizedTextRef` を更新し、`hasLiveTranscriptRef` を `true` にします。くわしくは [speech-flow.md](speech-flow.md) の 3 章と 6 章にあります。
 
 録音中は `recognizedText` を表示するだけで、`/api/translate` は呼びません（[speech-flow.md](speech-flow.md) の「7. リアルタイム翻訳」）。
 
-録音終了時は `stopRecording` が `SpeechRecognition` と `MediaRecorder` を停止します。`MediaRecorder` の `onstop` で録音データを `Blob` にまとめ、`callInterpretApi(blob)` を実行します。ただし、認識テキストがなく、録音のデータが 1024 バイト未満のときは送りません（[speech-flow.md](speech-flow.md) の「8.1 マイクの音が来ないときの検出」）。
+録音終了時は `stopRecording` が hook の `stop()` を呼び、hook が `SpeechRecognition` と `MediaRecorder` を停止します。hook は `MediaRecorder` の `onstop` で録音データを `Blob` にまとめて `onRecordingStopped` で渡し、画面の `handleRecordingStopped` が `callInterpretApi(blob)` を実行します。ただし、認識テキストがなく、録音のデータが 1024 バイト未満のときは送りません（[speech-flow.md](speech-flow.md) の「8.1 マイクの音が来ないときの検出」）。
 
 `callInterpretApi` は `/api/interpret` に次を `multipart/form-data` で送信します。
 
@@ -117,7 +117,7 @@ Frontend の翻訳処理は `frontend/src/pages/InterpreterPage.tsx` に実装�
 
 - 選択言語に `ja` がある場合：保護経路に入るには入力に日本語文字が必要なため、常に `ja` が翻訳元、もう一方が翻訳先になる
 - 選択言語が `en` と `th` で、英語自己紹介パターンで保護経路に入った場合：`en` が翻訳元、`th` が翻訳先になる
-- 選択言語の一方が `en`、もう一方が `ja`、`zh-CN`、`zh-TW`、`ko` のどれかで、英語だとはっきり分かる文に日本人の姓名（Taro Tanaka）があり、保護経路に入った場合：`en` が翻訳元になる（[proper-noun-protection.md](proper-noun-protection.md) の 11）
+- 選択言語の一方が `en`、もう一方が `ja`、`zh-CN`、`zh-TW`、`ko` のどれかで、英語だとはっきり分かる文に日本人の姓名（Taro Tanaka）があり、保護経路に入った場合：`en` が翻訳元になる（[proper-noun-protection.md](proper-noun-protection.md) の 11 章）
 
 「日本語文字」は、ひらがな、カタカナ、CJK 統合漢字、CJK Extension A のいずれかです（`hasJapaneseChars`）。選択言語に `zh-CN` か `zh-TW` があるときは、漢字だけでは日本語か中国語か分からないため、かな（ひらがな、カタカナ。`・` は数えない）を含むときだけ「日本語文字を含む」とします（`hasKana`）。かなを含まない文は保護なし経路に進み、OpenAI が言語を判定します。
 

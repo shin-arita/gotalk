@@ -77,13 +77,13 @@ API のエラーは、日本語の文字列ではなく `ApiError`（`frontend/s
 
 | 箇所 | 今の値 | 対象の要素 |
 | --- | --- | --- |
-| `frontend/src/pages/LanguageSelectPage.tsx:34` | `使用する言語を2つ選択` | 言語の選択の画面の、言語のカードの一覧 |
-| `frontend/src/pages/InterpreterPage.tsx:651` | `トップ画面へ戻る` | 通訳の画面の「GoTalk」の見出し（タップで戻る） |
-| `frontend/src/pages/InterpreterPage.tsx:676` | `${lang.label}で話す`、`${lang.label}の録音を停止` | 国旗のボタン |
-| `frontend/src/pages/InterpreterPage.tsx:981` | `原文を編集` | 原文の編集の textarea |
-| `frontend/src/pages/InterpreterPage.tsx:993` | `入力`（原文が空のとき）、`編集`（原文があるとき） | 原文の入力と編集のボタン（[原文の入力と編集](#7-原文の入力と編集)） |
-| `frontend/src/pages/InterpreterPage.tsx:779` | `発声する` | 読み上げのボタン |
-| `frontend/src/pages/InterpreterPage.tsx:1129` | `写真から翻訳` | カメラのボタン（[写真の翻訳](#8-写真の翻訳)） |
+| `frontend/src/pages/LanguageSelectPage.tsx` | `使用する言語を2つ選択` | 言語の選択の画面の、言語のカードの一覧 |
+| `frontend/src/pages/InterpreterPage.tsx` | `トップ画面へ戻る` | 通訳の画面の「GoTalk」の見出し（タップで戻る） |
+| `frontend/src/pages/InterpreterPage.tsx` | `${lang.label}で話す`、`${lang.label}の録音を停止` | 国旗のボタン |
+| `frontend/src/pages/InterpreterPage.tsx` | `原文を編集` | 原文の編集の textarea |
+| `frontend/src/pages/InterpreterPage.tsx` | `入力`（原文が空のとき）、`編集`（原文があるとき） | 原文の入力と編集のボタン（[原文の入力と編集](#7-原文の入力と編集)） |
+| `frontend/src/pages/InterpreterPage.tsx` | `発声する` | 読み上げのボタン |
+| `frontend/src/pages/InterpreterPage.tsx` | `写真から翻訳` | カメラのボタン（[写真の翻訳](#8-写真の翻訳)） |
 | `frontend/index.html` | `<html lang="ja">` | ページの言語（スクリーンリーダーの読み上げの言語の判定に使われます） |
 
 開発用の確認のページ（URL の末尾に `#tts-test` を付けたときの `frontend/src/pages/TtsTestPage.tsx`）は、開発者が実機で動作を確かめるためのもので、通常の画面からはリンクしていません。このページの文言は日本語だけで、[1. 利用者向けの文言の言語](#1-利用者向けの文言の言語) の決まりの対象外です。URL の query に `diag` を付けたときに通訳の画面の下に出す診断の表示（「更新」「コピー」。[testing.md](testing.md) の「診断の表示（?diag）」）も開発用で、文言は日本語だけで、この決まりの対象外です。
