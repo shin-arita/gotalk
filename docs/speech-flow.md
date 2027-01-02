@@ -67,7 +67,7 @@ Frontend の音声処理は、画面の `frontend/src/pages/InterpreterPage.tsx`
 | 担当 | 持つもの | 役割 |
 | --- | --- | --- |
 | `InterpreterPage` | 画面全体の状態（`InterpreterStatus`。[5. 音声入力状態](#5-音声入力状態)）、翻訳の問い合わせの番号、読み上げ用の `AudioContext` と今鳴らしている音、取っておいた読み上げの音声 | 国旗のタップ、状態の遷移、Backend への問い合わせ、読み上げ、中断の片付けの呼び出し（`visibilitychange`、`pagehide`、`pageshow`、戻る、外れる）、マイクの音が来ないときの検出 |
-| `keptMic` | ページ全体で1つのマイク（stream）と、`getUserMedia` を待っている Promise、閉じるまでの時間のタイマー | `getUserMedia` と、`ended` の track があるときの取り直し。使わないマイクを閉じること。track の `ended` の見張り（[6.1](#61-マイクの持ち方と用語)） |
+| `keptMic` | ページ全体で1つのマイク（stream）と、`getUserMedia` を待っている Promise | `getUserMedia` と、`ended` の track があるときの取り直し。使わないマイクを閉じること。track の `ended` の見張り（[6.1](#61-マイクの持ち方と用語)） |
 | `useKeptAudioSession` | 録音の資源（`MediaRecorder`、音声認識、`AudioContext` と node、`requestAnimationFrame` の番号）と、録音のセッションの番号。状態は持ちません。stream は `keptMic` が持つものを使い、閉じません | `MediaRecorder`、音声認識、音量の取得。「録音が成立した」「録音の最後のデータがそろった」「失敗した」を callback で画面に知らせます |
 
 画面から hook を呼ぶのは、`start(言語)`、`stop()`（利用者の停止）、`abort(理由)`（中断と、`starting` の間の取り消し）だけです。
@@ -78,7 +78,7 @@ Frontend の音声処理は、画面の `frontend/src/pages/InterpreterPage.tsx`
 
 録音の成立の後に、補助の機能（音量の取得と音声認識）の開始を試みます。補助の機能が失敗しても、メッセージは出さずに録音を続け、診断のログにだけ残します。
 
-- 音量の取得：`AudioContext.createMediaStreamSource(stream)` で入力元を作り、`AnalyserNode` に接続します。`requestAnimationFrame` のループで `getByteTimeDomainData` を読み、振幅を `onLevel` で画面に渡します。画面は、声の大きさを表示に使いません（`onLevel` には何もしない関数を渡します。録音中の画面の棒グラフは、音声認識の途中の文字で動きます。[ui.md](ui.md) の「録音中の画面」）。測った値は診断に残ります。`AudioContext` の作成に失敗した場合は、診断の値が出ないだけです
+- 音量の取得：`AudioContext.createMediaStreamSource(stream)` で入力元を作り、`AnalyserNode` に接続します。`requestAnimationFrame` のループで `getByteTimeDomainData` を読み、振幅を `onLevel` で画面に渡します。録音中の画面の棒グラフは、音声認識の途中の文字で動き、音声認識を使わないとき（iPhone など）だけ、この振幅で動きます（[ui.md](ui.md) の「6.1 棒グラフ」）。測った値は診断に残ります。`AudioContext` の作成に失敗した場合は、診断の値が出ず、音声認識を使わないときの棒グラフが動かないだけです
 - 音声認識：`SpeechRecognition` の constructor が取得できる場合は、タップされた国旗に対応する `lang.speechCode` を `recognition.lang` に設定して開始します。constructor が取得できない場合や、作成や `recognition.start()` が失敗した場合も、録音はそのまま継続し、Backend の文字起こしだけで結果を出します
 
 音声入力中は、`recognizedText` を録音中の画面に出すだけで、`/api/translate` は呼びません（[7. リアルタイム翻訳](#7-リアルタイム翻訳)）。
@@ -275,7 +275,7 @@ iPhone は、マイクを開いていないときの `AudioContext` を効果音
 
 `cancel` は、中断の片付け（`abort(理由)`）の理由の1つで、hook の中では、ほかの理由と同じ片付けをします（理由は、診断の止める理由と `abort:cancel` の出来事に残るだけです）。
 
-`hidden`、`pagehide`、`back`、`unmount` のときは、どの状態でも、最後にマイクを閉じます。`error` と `cancel` のときは、使わない時間を数えて閉じます（[6.1](#61-マイクの持ち方と用語)）。`unmount`（画面が外れる）のときは、読み上げを止めた後に、読み上げ用の `AudioContext` を `close()` します（読み上げの出力用で、マイクではありません）。
+`hidden`、`pagehide`、`back`、`unmount` のときは、どの状態でも、最後にマイクを閉じます。`error` と `cancel` のときも、状態が `idle` に変わるときに、すぐ閉じます（[6.1](#61-マイクの持ち方と用語)）。`unmount`（画面が外れる）のときは、読み上げを止めた後に、読み上げ用の `AudioContext` を `close()` します（読み上げの出力用で、マイクではありません）。
 
 原文の入力と編集の間（[ui.md](ui.md) の「原文の入力と編集」）は、上の表の状態の扱いに加えて、`hidden` のときは編集を続け（閉じず、確定もしません。`speaking` のときは、読み上げを止めて `ready` に戻し、編集は続けます）、`pagehide`、`back`、`unmount` のときは、訳さずに取り消して閉じます（`handleEditConfirm` は呼びません）。bfcache から戻ったとき（`pageshow` の `persisted`）に編集の状態が残っていれば、訳さずに取り消して閉じます。非同期の listener から最新の値を読むため、編集の状態は `isEditingRef` にも持ちます。
 
@@ -306,13 +306,13 @@ iPhone は、マイクを開いていないときの `AudioContext` を効果音
 
 - 片付けの最初に、今のまとまりを手元の変数に移し、まとまりの参照を先に空にしてから、手元の変数に対して止める処理をします。片付けが重なって呼ばれても、2回目は空のまとまりを見て何もしません
 - `MediaRecorder` が `inactive` なら `stop()` しません
-- 録音の資源の片付けでは、track を `stop()` しません（track の `stop()` を呼ぶのは `keptMic` が取り直すときだけで、`ended` の track に `stop()` を呼んでも害はありません）
+- 録音の資源の片付けでは、track を `stop()` しません（track の `stop()` を呼ぶのは `keptMic` の中だけで、`ended` の track に `stop()` を呼んでも害はありません）
 - `AudioContext` が `closed` なら `close()` しません。`close()` の拒否は捨てます
 - 音量の取得の資源の片付け（`disconnect()` と `close()`）は1回だけ行い、始めた `close()` の完了の Promise をセッションの資源のまとまりに持ちます。2回目以降の片付けは、その Promise を返します。そのため、`abort(理由)` の Promise は、どの経路でも（利用者の停止で先に `close()` を始めた後の `stopping` の間の中断でも）`AudioContext` の `close()` の完了まで待ちます
 - 止める指示の後に、新しい音声の部品を始めません
   - 止める指示の後や、音量の取得の資源の片付けの後は、音量の取得を始めません（`AudioContext` を作りません）。片付けは2回目以降、1回目の Promise を返すだけなので、その後に作った `AudioContext` は閉じられず、マイクの track につながったまま残るためです
   - 止める指示の後は、音声認識を始めません（constructor も呼びません）。始めても `onstop` の後の片付けで止まるので残りませんが、`MediaRecorder` の `stop()` の直後に音声認識を始めてすぐ止める並びが、iPhone の Chrome（WebKit）の音声のセッションに影響しないとは言い切れないためです（2回目からの録音が空になる不具合が、音声の部品の始まりと終わりの順番による、という仮説のため）
-  - どちらも、今の経路では起きませんが、将来の変更への守りとして入れています（録音の成立の callback の中の中断は、その後にセッションが有効かを確かめて止めますが、利用者の停止はセッションを有効のまま残すので、その確かめでは止まりません。画面は利用者の停止を国旗のタップからだけ呼ぶので、callback の中で呼ばれることはありません）
+  - どちらも、今の経路では起きませんが、将来の変更への守りとして入れています（録音の成立の callback の中の中断は、その後にセッションが有効かを確かめて止めますが、利用者の停止はセッションを有効のまま残すので、その確かめでは止まりません。画面は利用者の停止を、録音中の画面のタップ、国旗のタップ、60 秒の自動の停止からだけ呼ぶので、callback の中で呼ばれることはありません）
 - `requestAnimationFrame` の番号が空なら取り消しません
 - 音声認識が空なら何もしません。`stop()` の例外は捨てます
 
@@ -343,7 +343,7 @@ iPhone は、マイクを開いていないときの `AudioContext` を効果音
 
 ## 8. 録音終了後
 
-`stopRecording` は録音終了時の入口です。国旗のタップと、録音の成立から 60 秒たったとき（hook の `onTimeLimit`）に呼びます。60 秒で止まったときも、そのまま翻訳に進みます。`statusRef.current` が `recording` でない場合は何もしません。
+`stopRecording` は録音終了時の入口です。録音中の画面のタップ（録音中の国旗のタップも同じ）と、録音の成立から 60 秒たったとき（hook の `onTimeLimit`）に呼びます。60 秒で止まったときも、そのまま翻訳に進みます。`statusRef.current` が `recording` でない場合は何もしません。
 
 処理内容は以下です（[6.4 利用者の停止と中断の片付けの違い](#64-利用者の停止と中断の片付けの違い)）。
 
@@ -452,9 +452,9 @@ Frontend は、読み上げを `AudioContext` で鳴らします。マイクを�
 - `SpeechRecognition` に対応していない場合や、作成や `recognition.start()` に失敗した場合、エラーは表示せずに録音を継続します。この場合 `transcript` は送られず、Backend が録音音声から文字起こしします。
 - `/api/interpret` または `/api/translate`（再翻訳）が `422` で `language_mismatch` を返した場合、Frontend は「言語を聞き取れませんでした」「もう一度お話しください」の2行を表示し、`idle` に戻します。
 - `/api/interpret` または `/api/translate`（再翻訳）が Frontend でタイムアウトした場合、Frontend は「うまく翻訳できませんでした」「もう一度お願いします」の2行を表示し、`idle` に戻します。
-- それ以外で確定翻訳または再翻訳が失敗した場合、エラーの応答の `code` が `input_too_large`、`service_unavailable`、`upstream_busy`（`rate_limited`、`busy` も同じ表示）、`daily_limit_reached`、`timeout` の場合は、それぞれ「入力が長すぎます」「短くしてもう一度お試しください」の2行、「現在サービスを利用できません」、「混み合っています」「しばらくしてからお試しください」の2行、「処理に時間がかかっています」「もう一度お試しください」の2行を表示します（[api.md](api.md) の「10. Frontend からの利用」）。それ以外の `code`、ネットワークのエラーなどでは、Frontend は「エラーが発生しました」「もう一度お試しください」の2行を表示して `idle` に戻します。再翻訳は、始めるときに前の翻訳の結果を消しているので、失敗したときも `idle` に戻します。
+- それ以外で確定翻訳または再翻訳が失敗した場合、エラーの応答の `code` が `input_too_large`、`service_unavailable`、`upstream_busy`（`rate_limited`、`busy` も同じ表示）、`daily_limit_reached`、`monthly_limit_reached`、`timeout` の場合は、それぞれ「入力が長すぎます」「短くしてもう一度お試しください」の2行、「現在サービスを利用できません」、「混み合っています」「しばらくしてからお試しください」の2行、「本日の利用上限に達しました」「明日またお試しください」の2行、「今月の利用上限に達しました」「来月またお試しください」の2行、「処理に時間がかかっています」「もう一度お試しください」の2行を表示します（[api.md](api.md) の「10. Frontend からの利用」）。それ以外の `code`、ネットワークのエラーなどでは、Frontend は「エラーが発生しました」「もう一度お試しください」の2行を表示して `idle` に戻します。再翻訳は、始めるときに前の翻訳の結果を消しているので、失敗したときも `idle` に戻します。
 - 読み上げる翻訳の結果が 500 文字を超える場合、Frontend は `/api/tts` を呼ばずに「この翻訳は長すぎます」「読み上げは500文字までです」の2行を表示します。翻訳の結果の表示は変えません（[api.md](api.md) の「10. Frontend からの利用」）。
-- TTS が失敗した場合、Frontend は `ready` に戻します。`code` が上の4つのどれかの場合は、その表示も出します（`input_too_large` の場合は、上の読み上げ用の文言）。それ以外の場合は何も表示しません。Backend では OpenAI Realtime API の呼び出し失敗時に `tts failed` を返します。
+- TTS が失敗した場合、Frontend は `ready` に戻します。`code` が上のどれかの場合は、その表示も出します（`input_too_large` の場合は、上の読み上げ用の文言）。それ以外の場合は何も表示しません。Backend では OpenAI Realtime API の呼び出し失敗時に `tts failed` を返します。
 
 ## 11. 関連ドキュメント
 

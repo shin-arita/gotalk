@@ -2,7 +2,7 @@
 
 ## 1. 開発環境概要
 
-GoTalk の標準開発環境は Docker Compose です。`docker-compose.yml` には次の 3 service が定義されています。
+GoTalk の標準開発環境は Docker Compose です。`docker-compose.yml` には次の 4 service が定義されています。
 
 | Service | 役割 | Port | 主な用途 |
 | --- | --- | --- | --- |
@@ -211,7 +211,7 @@ curl -s http://localhost:8080/api/interpret \
 curl -s http://localhost:8080/api/tts \
   -H "Content-Type: application/json" \
   -d '{"text":"Hello"}' \
-  -o /tmp/gotalk-tts.mp3
+  -o /tmp/gotalk-tts.wav
 ```
 
 `OPENAI_API_KEY` が未設定の場合、TTS API は `service unavailable` を返します。
@@ -291,7 +291,7 @@ docker compose -f docker-compose.yml -f /tmp/gotalk-debug.yml up -d
 docker compose logs -f backend
 ```
 
-override ファイルは、`docker-compose.override.yml` などの名前でリポジトリのディレクトリ（`docker-compose.yml` と同じディレクトリ）に置かないでください。Compose は、`-f` を指定しない場合、`docker-compose.yml` と同じディレクトリにある override ファイルを自動で読み込みます（Docker のドキュメント「Merge Compose files」。手元の Docker Compose v5.1.0 では、`docker-compose.override.yml`、`docker-compose.override.yaml`、`compose.override.yml`、`compose.override.yaml` のどれも自動で読み込まれることを確認しました）。消し忘れると、`DEBUG_TRANSLATION` が有効なまま起動します。これらのファイル名は `.gitignore` にも入っていないため、コミットされるおそれもあります。本番の CD も VPS の作業ツリー（`~/gotalk`）で `docker compose` を実行するため、そこに置いた override ファイルも同じく読み込まれます。
+override ファイルは、`docker-compose.override.yml` などの名前でリポジトリのディレクトリ（`docker-compose.yml` と同じディレクトリ）に置かないでください。Compose は、`-f` を指定しない場合、`docker-compose.yml` と同じディレクトリにある override ファイルを自動で読み込みます（Docker のドキュメント「Merge Compose files」。手元の Docker Compose v5.1.0 では、`docker-compose.override.yml`、`docker-compose.override.yaml`、`compose.override.yml`、`compose.override.yaml` のどれも自動で読み込まれることを確認しました）。消し忘れると、`DEBUG_TRANSLATION` が有効なまま起動します。これらのファイル名は `.gitignore` にも入っていないため、コミットされるおそれもあります。
 
 調査が終わったら、override ファイルを付けずに `docker compose up -d` を実行して `backend` を作り直し、debug log を止めます。override ファイルの `backend` は通常どおり `frontend` の nginx から届くため、画面からの操作で debug log を確認できます。
 
@@ -323,7 +323,7 @@ npm run build
 ## 8. 注意点
 
 - 録音音声は録音終了のたびに Backend の `/api/interpret` に送信します（認識テキストがなく、録音のデータが 1024 バイト未満のときは送りません。[speech-flow.md](speech-flow.md) の「8.1 マイクの音が来ないときの検出」）。Frontend の `SpeechRecognition` / `webkitSpeechRecognition` の認識テキストが得られた場合は `transcript` として同じリクエストに添え、Backend はそのテキストを翻訳します。得られなかった場合は Backend が OpenAI の音声文字起こし API で文字起こしします。
-- Backend API は `/health`、`/api/tts`、`/api/interpret`、`/api/translate` の 4 本です。
+- Backend API は `/health`、`/api/tts`、`/api/interpret`、`/api/translate`、`/api/photo` の 5 本です。
 - TTS は Backend の `/api/tts` から OpenAI Realtime API を呼び出し、`audio/wav` を返します。
 - `http://localhost:5173/#tts-test` を開くと `TtsTestPage` が表示されます。ブラウザの `speechSynthesis`（Web Speech API の音声合成）で日本語とタイ語の発声、`getVoices()` の一覧、発声イベントのログを確認するための開発確認用ページです。Backend の `/api/tts` は使いません。通常の利用画面とは独立しています。
 - URL の query に `diag` を付けて開くと（例：`http://localhost:5173/?diag`、`https://staging.gotalk.chiemaru.com/?diag`。値は見ません）、通訳の画面の下に診断の表示（「更新」「コピー」）が出ます。「コピー」で、録音ごとの記録（`sessions`）、出来事（`events`。読み上げの時間の記録や、音の扱いの宣言の結果を含みます）、マイクの記録（`keptMic`）を JSON でクリップボードに写せます。不具合を調べるとき（読み上げが鳴らない、録音が空になるなど）に使います。`sessions` と `events` は通訳の画面ごとなので、言語の選択に戻る前に写してください。詳しくは [testing.md](testing.md) の「診断の表示（?diag）」に書いています。`?diag` がないときは何も出ません。前の `?exp=` は何もしません。

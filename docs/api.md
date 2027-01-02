@@ -143,7 +143,7 @@ OpenAI を使う4つの API（`/api/interpret`、`/api/translate`、`/api/tts`�
 
 | API | 最大回数 | 内訳 |
 | --- | --- | --- |
-| `/api/translate` | 4 回 | 固有名詞保護の経路：翻訳、その再試行、バックトランスレーション、その再試行（再試行はそれぞれ1回まで）。保護しない経路は2回（言語判定を含む翻訳、バックトランスレーション） |
+| `/api/translate` | 4 回 | 固有名詞保護の経路：翻訳、その再試行、バックトランスレーション、その再試行（再試行はそれぞれ1回まで）。保護しない経路は2回（言語判定を含む翻訳、バックトランスレーション）。訳に文の一部が欠けたときは、翻訳とバックトランスレーションをもう1回だけ行う（`backend/wholetext.go`） |
 | `/api/interpret`（`transcript` なし） | 5 回 | 文字起こし（言語判定を兼ねる）、翻訳の処理（最大4回） |
 | `/api/interpret`（`transcript` あり） | 4 回 | 翻訳の処理（最大4回） |
 | `/api/tts` | 2 回 | TTS、読み直し（読んだ文が元の文と違うときだけ） |
@@ -270,8 +270,9 @@ transcript 経路と 文字起こし経路のどちらでも、翻訳元と翻�
 
 - 翻訳元言語が `ja` で、原文に日本語文字が含まれる場合
 - 翻訳先言語が `en` か `th` で、原文に英語自己紹介パターンが含まれる場合
+- 翻訳元言語が `en` か `th`、翻訳先言語がそれ以外で、原文に日本人の姓名とはっきり分かる名前（Taro Tanaka など）が含まれる場合（[proper-noun-protection.md](proper-noun-protection.md) の 11 章）
 
-「日本語文字」は、ひらがな、カタカナ、CJK 統合漢字、CJK Extension A のいずれかです（`hasJapaneseChars`）。選択言語に `zh-CN` か `zh-TW` があるときは、漢字だけでは日本語か中国語か分からないため、かな（ひらがな、カタカナ。`・` は数えない）を含むときだけ「日本語文字を含む」とします（`hasKana`）。かなを含まない文は保護なし経路に進み、OpenAI が言語を判定します。
+「日本語文字」は、ひらがな、カタカナ、CJK 統合漢字、CJK Extension A のいずれかです（`hasJapaneseChars`）。
 
 この条件は `/api/translate` の条件とは異なります。保護経路のプレースホルダ化、検証、リトライは `/api/translate` と同じです。固有名詞が 1 件も抽出されなかった場合や Kagome tokenizer の初期化・抽出に失敗した場合、入力テキストに `__GT_PROPN_` が含まれる場合、プレースホルダ化したテキストがプレースホルダ検証に通らない場合に保護なし経路へ進む点も同じですが、進んだ後の処理が異なります。`/api/interpret` は決めた翻訳方向のまま翻訳だけを行い、`language_mismatch` は返しません。`/api/translate` は OpenAI Responses API に翻訳元を判定させるため、`language_mismatch` を返すことがあります。詳細は [proper-noun-protection.md](proper-noun-protection.md) を参照してください。
 
@@ -338,11 +339,12 @@ Response 例:
 | --- | --- | --- |
 | 保護経路 | 選択言語に `ja` があり、入力に日本語文字を含む | `ja` を翻訳元、もう一方を翻訳先にする |
 | 保護経路 | 選択言語が `en` と `th` で、入力に英語自己紹介パターンを含む | `en` を翻訳元、`th` を翻訳先にする |
+| 保護経路 | 選択言語の一方が `en`、もう一方が `ja`、`zh-CN`、`zh-TW`、`ko` のどれかで、英語だとはっきり分かる文に日本人の姓名（Taro Tanaka など）を含む | `en` を翻訳元、もう一方を翻訳先にする |
 | 保護なし経路 | 上記以外、または保護経路で固有名詞が 1 件も抽出されなかった場合、Kagome tokenizer の初期化・抽出に失敗した場合、入力テキストに `__GT_PROPN_` が含まれる場合、プレースホルダ化したテキストがプレースホルダ検証に通らない場合 | OpenAI Responses API の JSON 応答の `sourceLanguage` を翻訳元にし、`lang0`、`lang1` のうち翻訳元でない方を翻訳先にする |
 
-保護経路の行は、固有名詞が 1 件以上抽出された場合だけに当てはまります。選択言語に `ja` がある場合、保護経路に入るには入力に日本語文字が必要なため、英語自己紹介パターンだけでは保護経路に入りません。
+保護経路の行は、固有名詞が 1 件以上抽出された場合だけに当てはまります。選択言語に `ja` がある場合、英語自己紹介パターンだけでは保護経路に入りません。
 
-「日本語文字」は、ひらがな、カタカナ、CJK 統合漢字、CJK Extension A のいずれかです（`hasJapaneseChars`）。漢字だけの文も日本語文字を含むと判定されます。たとえば `ja` と `zh-CN` を選択して中国語の文を送り、固有名詞が 1 件以上抽出された場合は、保護経路で `ja` が翻訳元、`zh-CN` が翻訳先になります。この場合は OpenAI による言語判定を行わないため、`language_mismatch` は返りません。
+「日本語文字」は、ひらがな、カタカナ、CJK 統合漢字、CJK Extension A のいずれかです（`hasJapaneseChars`）。選択言語に `zh-CN` か `zh-TW` があるときは、漢字だけでは日本語か中国語か分からないため、かな（ひらがな、カタカナ。`・` は数えない）を含むときだけ「日本語文字を含む」とします（`hasKana`）。かなを含まない文は保護なし経路に進み、OpenAI が言語を判定します。
 
 保護なし経路では、OpenAI Responses API の JSON 応答の `targetLanguage` はログに出力するだけで、翻訳先の決定には使いません。OpenAI の判定した `sourceLanguage` が `unknown`、または選択済み 2 言語のどちらでもない場合は HTTP 422 で `language_mismatch` を返します。
 
@@ -368,8 +370,7 @@ Response 例:
 
 - 選択言語のどちらかが `ja` で、入力に日本語文字が含まれる場合
 - 選択言語が `en` と `th` で、英語自己紹介パターンを含む場合
-
-日本語文字には CJK 統合漢字も含まれるため、中国語の文もこの条件に当てはまることがあります（「翻訳方向の決定」を参照）。
+- 選択言語の一方が `en`、もう一方が `ja`、`zh-CN`、`zh-TW`、`ko` のどれかで、英語だとはっきり分かる文に日本人の姓名（Taro Tanaka など）を含む場合
 
 保護経路では、固有名詞を `__GT_PROPN_NNN__` 形式のプレースホルダに置き換えて OpenAI Responses API に渡します。翻訳結果とバックトランスレーション結果の両方でプレースホルダを検証し、必要に応じて各段階で 1 回だけリトライします。
 
@@ -423,7 +424,7 @@ OpenAI Realtime API の呼び出しに失敗した場合は HTTP 502 で `tts fa
 
 Backend は body を `http.MaxBytesReader` で 1 MiB（`maxPhotoBodyBytes`）に制限してから、`r.ParseMultipartForm` で request を parse します。メモリに置く上限も 1 MiB なので、写真はディスクに書かず、メモリの中だけで扱います。写真は翻訳のために OpenAI に送りますが、サーバーには残しません。
 
-Frontend は、選ばれた写真の長辺を 1280px 以下に縮めて JPEG（品質 0.8。1,032,192 バイトを超えたら品質 0.6 で1回だけ作り直す）にしてから送ります（[ui.md](ui.md) の「8. 写真の翻訳」）。nginx の `client_max_body_size`（既定の 1m）も、Backend の上限 1 MiB も超えない大きさです。
+Frontend は、選ばれた写真の長辺を 1280px 以下に縮めて JPEG（品質 0.8。1,032,192 バイトを超えたら品質 0.6 で1回だけ作り直す）にしてから送ります（[ui.md](ui.md) の「8. 写真の翻訳」）。nginx の `client_max_body_size`（2 MiB）も、Backend の上限 1 MiB も超えない大きさです。
 
 Request form fields:
 
@@ -664,7 +665,7 @@ Frontend の API 呼び出しは `frontend/src/pages/InterpreterPage.tsx` に実
 
 `/api/tts` のエラーは、表にある `code` の場合だけ表示します。ただし `/api/tts` の `input_too_large` では、表の文言ではなく「この翻訳は長すぎます」「読み上げは500文字までです」の2行（`tts_too_long`）を表示します。表にない `code`、ネットワークのエラー、timeout では何も表示しません（ログには残します）。
 
-`/api/interpret` の 413 は、`code` を見ずに（Backend の JSON の `input_too_large` でも、nginx の HTML でも）「録音が長すぎます」「短く区切って話してください」の2行（`recording_too_long`）を表示します。録音の Blob が 1,032,192 バイトを超える場合は、`/api/interpret` を呼ばずに同じ文言を表示します。表示した後の画面の状態は、`/api/interpret` のほかのエラーのときと同じです（`idle` に戻ります）。`/api/interpret` の 400 `input_too_large`（`transcript` が長すぎる場合）と、`/api/translate` の 413 は、表の `input_too_large` の表示です。
+`/api/interpret` の 413 は、`code` を見ずに（Backend の JSON の `input_too_large` でも、nginx の HTML でも）「録音が長すぎます」「短く区切って話してください」の2行（`recording_too_long`）を表示します。録音は 60 秒で自動で止まるので、ふつうは出ません。表示した後の画面の状態は、`/api/interpret` のほかのエラーのときと同じです（`idle` に戻ります）。`/api/interpret` の 400 `input_too_large`（`transcript` が長すぎる場合）と、`/api/translate` の 413 は、表の `input_too_large` の表示です。
 
 | `code` | 文言のキー | 表示（日本語） |
 | --- | --- | --- |

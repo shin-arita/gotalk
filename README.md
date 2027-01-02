@@ -27,7 +27,7 @@ GoTalk は、異なる言語を話す 2 人がブラウザ上で会話するた�
 - AI: OpenAI Responses API, OpenAI Audio Transcriptions API (gpt-transcribe), OpenAI Realtime API (gpt-realtime-2.1-mini)
 - Infrastructure: Docker Compose, VPS, HTTPS
 - CI/CD: GitHub Actions
-- Monitoring: Uptime Kuma, Discord Webhook
+- Monitoring: Uptime Kuma, Slack Webhook
 - Quality: Unit Test, Coverage, Codex Review
 
 ## スクリーンショット
@@ -52,9 +52,10 @@ flowchart LR
     User[User Browser] -->|MediaRecorder / SpeechRecognition| Frontend[React / Vite]
     Frontend -->|POST /api/interpret audio + optional transcript| Backend[Go API]
     Frontend -->|POST /api/translate text + languages<br/>typed or edited text| Backend
+    Frontend -->|POST /api/photo JPEG + languages| Backend
     Frontend -->|POST /api/tts text| Backend
     Backend -->|language detection / transcription| Transcriptions[OpenAI Audio Transcriptions API]
-    Backend -->|translation / back translation| Responses[OpenAI Responses API]
+    Backend -->|translation / back translation / photo| Responses[OpenAI Responses API]
     Backend -->|speech synthesis| Speech[OpenAI Realtime API]
   end
 
@@ -131,7 +132,7 @@ flowchart LR
 - VPS 上でのアプリケーション運用
 - HTTPS での公開
 - Uptime Kuma による公開環境の監視
-- Discord Webhook による障害通知
+- Slack への障害通知
 - サーバーは空の状態から組み立て直せる形にし、控えを取らない
 - OpenAI の利用料を守るための入力の上限、1リクエストあたりの OpenAI の呼び出しの回数の上限、処理の timeout とキャンセル
 
@@ -155,8 +156,7 @@ GoTalk では、公開環境の死活監視と障害通知のために Uptime Ku
 
 通知:
 
-- Uptime Kuma から Discord Webhook に通知
-- 障害発生時と復旧時に Discord の `gotalk-alerts` チャンネルへ通知
+- 障害発生時と復旧時に、Uptime Kuma から Slack へ通知
 
 検知できる主な異常:
 

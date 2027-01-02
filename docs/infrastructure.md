@@ -65,17 +65,17 @@ Backend は OpenAI API へ HTTPS で outbound 接続します。
 
 ### レート制限と timeout
 
-OpenAI の利用料を守るためのレート制限の設計は [rate-limit-design.md](rate-limit-design.md) にあります。3つの PR に分けて実装します。今は1つ目（1回あたりの費用の上限、キャンセルの伝播、CORS の整理）までが入っています。入力の上限とエラーの応答は [api.md](api.md) の「3. 共通仕様」を参照してください。
+OpenAI の利用料を守るためのレート制限の設計は [rate-limit-design.md](rate-limit-design.md) にあります。1回あたりの費用の上限、キャンセルの伝播、回数の制限、1日と1か月の枠、IP ごとの制限が入っています。入力の上限とエラーの応答は [api.md](api.md) の「3. 共通仕様」を参照してください。
 
-`/api/interpret` の timeout は、Backend、nginx、Frontend の3層を `Backend < nginx < Frontend` の順に長くしています（[rate-limit-design.md](rate-limit-design.md) の 5.11）。
+`/api/interpret` と `/api/photo` の timeout は、Backend、nginx、Frontend の3層を `Backend < nginx < Frontend` の順に長くしています（[rate-limit-design.md](rate-limit-design.md) の 5.11）。
 
-| 層 | `/api/interpret` | `/api/translate` | `/api/tts` |
-| --- | --- | --- | --- |
-| Backend の処理の deadline | 55 秒 | 25 秒 | 25 秒 |
-| nginx の `proxy_read_timeout` | 60 秒 | 60 秒 | 60 秒 |
-| Frontend の timeout | 65 秒 | 30 秒 | 30 秒 |
+| 層 | `/api/interpret` | `/api/photo` | `/api/translate` | `/api/tts` |
+| --- | --- | --- | --- | --- |
+| Backend の処理の deadline | 55 秒 | 55 秒 | 25 秒 | 25 秒 |
+| nginx の `proxy_read_timeout` | 60 秒 | 60 秒 | 60 秒 | 60 秒 |
+| Frontend の timeout | 65 秒 | 65 秒 | 30 秒 | 30 秒 |
 
-Backend の deadline を 60 秒より長くする場合は、`deploy/server/nginx/https.conf` の `proxy_read_timeout` も合わせて変える必要があります。nginx の `client_max_body_size` は、`/api/interpret` が 3 MiB、ほかの `/api/` が 2 MiB です。Backend の上限（`/api/interpret` は 2 MiB、写真は 1 MiB）より大きくして、Backend が先に断るようにしています。
+Backend の deadline を 60 秒より長くする場合は、`deploy/server/nginx/proxy.conf` の `proxy_read_timeout` も合わせて変える必要があります。nginx の `client_max_body_size` は、`/api/interpret` が 3 MiB、ほかの `/api/` が 2 MiB です。Backend の上限（`/api/interpret` は 2 MiB、写真は 1 MiB）より大きくして、Backend が先に断るようにしています。
 
 Backend は CORS のヘッダを付けません。本番は nginx、開発環境は Vite の proxy を通るので、ブラウザから見て Frontend と API は同じオリジンです。
 
@@ -132,7 +132,7 @@ VPS の上で `git pull` や `docker compose build` をしないでください�
 
 「未設定時」の列は、アプリケーションが環境変数を受け取らなかったときの動作です。
 
-VPS 側の `.env` には少なくとも `OPENAI_API_KEY` を設定します。`OPENAI_MODEL` は `docker-compose.yml` で default が定義されています。本番の `.env` には `CONTAINER_PREFIX`、`FRONTEND_PORT`、`BACKEND_PORT` を書きません（コンテナの名前とポートを既定の値にするため）。これらはステージングの `.env` だけで使います（[docker.md の「3.2 ステージングの override」](docker.md#32-ステージングの-overridedocker-composestagingyml) を参照）。
+VPS 側の `.env` には少なくとも `OPENAI_API_KEY` を設定します。`OPENAI_MODEL` は `docker-compose.yml` で default が定義されています。`CONTAINER_PREFIX`、`FRONTEND_PORT`、`BACKEND_PORT` は、本番でもステージングでも CD が渡すので、`.env` には書きません（[docker.md の「3.1 コンテナの名前、ポート、自動起動」](docker.md#31-コンテナの名前ポート自動起動) を参照）。
 
 `.env` を読むのは Docker Compose の変数置換だけで、Backend 自身は `.env` を読み込みません（`os.Getenv` で環境変数を読むだけです）。`OPENAI_VISION_MODEL`、`OPENAI_VISION_REASONING_EFFORT`、`DEBUG_TRANSLATION` は `docker-compose.yml` が backend に渡していないため、`.env` に書いても反映されず、Backend の既定値が使われます。これらはホスト上で Backend を直接実行する場合に、シェルの環境変数として渡したときだけ反映されます。（[development.md](development.md) を参照）
 
@@ -145,7 +145,14 @@ OPENAI_MODEL=gpt-6-luna
 
 ## 6. ログ確認
 
-アプリケーション service の状態確認とログ確認は Docker Compose を中心に行います。
+手元では Docker Compose で、service の状態とログを確かめます。サーバーには clone がなく、Docker は利用者ごとに分かれているので、サーバーに入った画面で次の形で見ます（ステージングは `production` を `staging` に変えます）。
+
+```bash
+sudo -iu gotalk-production docker ps
+sudo -iu gotalk-production docker logs gotalk-production-backend
+```
+
+手元での確かめ方は次のとおりです。
 
 Service 状態:
 
@@ -181,7 +188,7 @@ Backend のログには、利用者の発話の内容を出力しません。障
 | 言語 | 選択言語、翻訳元と翻訳先、文字起こしで判定した言語。対応言語の ID（`backend/languages.go` の `supportedLanguages`。`frontend/src/languages.ts` と同じ）と `unknown` 以外は `other` と出力し、文字起こしで判定した言語は、言語コード（`ja` など）の許可リスト（`backend/langcodes.go`。openai/whisper の `whisper/tokenizer.py` の `LANGUAGES` から作成）にない値を `other` と出力する |
 | テキストの長さ | 文字起こしや翻訳の対象のテキストの文字数（rune の数）。例：`translate: text runes=7 lang0=ja lang1=en` |
 | リクエストの概要 | `speaker`（選択言語のどちらかに一致する場合だけその言語、それ以外は `invalid`）、音声の長さ（ミリ秒）、`transcript` の有無 |
-| 制限とキャンセル | 入力の上限を超えた、クライアントが切断した、処理の deadline に達した、OpenAI のエラーを変換した場合に、`endpoint`、`limit_type`（`input_size`、`canceled`、`timeout`、`service_unavailable`、`upstream_busy`、`global_rate`、`busy`、`daily`、`quota_state_error`、`ip_rate`、`ip_hourly`、`ip_overflow`、`untrusted_proxy`）、返した status（応答を書かない `canceled` は `none`）を出力する。例：`limit: endpoint=/api/translate limit_type=input_size status=400` |
+| 制限とキャンセル | 入力の上限を超えた、クライアントが切断した、処理の deadline に達した、OpenAI のエラーを変換した場合に、`endpoint`、`limit_type`（`input_size`、`canceled`、`timeout`、`service_unavailable`、`upstream_busy`、`global_rate`、`busy`、`daily`、`monthly`、`quota_state_error`、`ip_rate`、`ip_hourly`、`ip_overflow`、`untrusted_proxy`）、返した status（応答を書かない `canceled` は `none`）を出力する。例：`limit: endpoint=/api/translate limit_type=input_size status=400` |
 | エラーの種類 | OpenAI API の HTTP status、エラー応答の `error.type` と `error.code`（英小文字、数字、`_` だけの 64 文字以下の値の場合だけ。null や欠落は `none`、それ以外は `invalid`）、エラー応答の本文のバイト数（エラー応答の本文は 64 KiB までしか読まず、それを超える場合は `body over 65536 bytes (truncated)`、読み取りが途中で失敗した場合は `body read error after N bytes (<原因>)` と出力する。原因は、接続が途中で切れた場合は `unexpected EOF`、タイムアウトの場合は `timeout`、それ以外はエラーの型。失敗する前に完全なエラーの JSON を受け取れていた場合は、`type=server_error code=none, body read error after 64 bytes (unexpected EOF)` のように `type` と `code` も添える）、JSON のデコードエラーの種類と位置（`EOF` と `unexpected EOF` を区別する）、固有名詞保護の検証エラーの種類。例：`OpenAI error: OpenAI API returned status 429 (type=insufficient_quota code=insufficient_quota, body 312 bytes)` |
 
 出力しないものは次のとおりです。

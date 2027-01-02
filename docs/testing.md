@@ -20,6 +20,10 @@ Backend のテストファイルは次のとおりです。
 | `backend/languages_test.go` | 言語の対応表と Frontend の `languages.ts` の一致、言語の検証、クライアントの `label` を使わないこと、`/api/interpret` のフィールドの上限と URL の query の値を使わないこと |
 | `backend/limits_test.go` | 入力の上限、`max_output_tokens`、OpenAI の呼び出しの最大回数、OpenAI のエラーの変換、キャンセルと deadline、CORS のヘッダがないこと、HTTP サーバーの設定と graceful shutdown |
 | `backend/photo_test.go` | `/api/photo`（写真の翻訳。GOTALK-7）：応答の形、OpenAI への頼みの中身、入力の不正、出力の確かめ、OpenAI のエラー、deadline、呼び出しは1回だけ、ログに写真と文字が出ないこと |
+| `backend/transcribe_test.go` | 文字起こしの呼び出しと、話した言語の決め方（`resolveSpokenLanguage`） |
+| `backend/wav_test.go` | 受け取る録音の形、空の録音、見出しの長さと速さを使わないこと |
+| `backend/japanesename_test.go` | 日本人の名前の見分けと、姓名の順番と書き方 |
+| `backend/logging_test.go` | ログに発話の内容が出ないこと、OpenAI のエラー応答の読み取りの上限 |
 
 実行コマンド:
 
@@ -97,13 +101,14 @@ Frontend のテストファイルは次のとおりです。
 | ファイル | 主な対象 |
 | --- | --- |
 | `frontend/src/languages.test.ts` | 言語定義 |
-| `frontend/src/api.test.ts` | API の timeout の値、エラーの `code` ごとの文言のキー（`apiErrorFromResponse`）、エラーの文言のキーとログ（`messageKeyForError`）、読み上げの文字数の判定（`isTooLongForTts`）、`/api/interpret` に送る録音と `/api/photo` に送る写真の大きさの上限（`MAX_UPLOAD_BYTES`） |
-| `frontend/src/messages.test.ts` | 利用者向けの文言の共通の関数（`getLocalizedMessage`）と、17 の文言の7言語の辞書 |
+| `frontend/src/api.test.ts` | API の timeout の値、エラーの `code` ごとの文言のキー（`apiErrorFromResponse`）、エラーの文言のキーとログ（`messageKeyForError`）、読み上げの文字数の判定（`isTooLongForTts`）、`/api/photo` に送る写真の大きさの上限（`MAX_UPLOAD_BYTES`） |
+| `frontend/src/messages.test.ts` | 利用者向けの文言の共通の関数（`getLocalizedMessage`）と、すべての文言の7言語の辞書 |
 | `frontend/src/pages/LanguageSelectPage.test.tsx` | 言語選択画面 |
 | `frontend/src/pages/InterpreterPage.test.tsx` | 通訳画面、録音、確定翻訳、再翻訳、TTS、読み上げの文字数の上限、状態遷移、エラーの文言を選んだ2つの言語で表示すること |
 | `frontend/src/audio/keptMic.test.ts` | ページ全体で1つのマイク（`keptMic`）：2回目からは `getUserMedia` を呼ばない、`ended` の track があれば古い track を止めて取り直す、同時の `acquire()` で `getUserMedia` は1回、失敗と `pending`、`ended` の listener は track ごとに1回だけ、`endedEvents`、閉じること（`close()`、`getUserMedia` を待つ間の `close()`、タイマーを残さずその場で閉じること） |
 | `frontend/src/audio/recognitionSupport.test.ts` | 音声認識を使うかどうか（iPhone と iPad では使わない。iPad は Mac と同じ `userAgent` でも見分ける） |
-| `frontend/src/hooks/useKeptAudioSession.test.ts` | マイクを閉じない録音のセッション（`createKeptAudioSession`、`useKeptAudioSession`）：どの経路でも track の `stop()` を呼ばない、使い回しのときは `start()` の同期の処理の中で `MediaRecorder.start()` を呼ぶ、片付けの順番、`getUserMedia` を待つ間の中断、録音の資源の安全策（`stopping` の間の中断で利用者の停止の `close()` を待つこと（KK1）、録音の成立の callback の中の利用者の停止の後に音量の取得と音声認識を始めないこと（KK4、KK5）、見張りのタイマーの `stopWaitedMs`、`stopLatencyMs` など）、診断の情報（`keptMic`） |
+| `frontend/src/audio/wav.test.ts` | 録音を WAV に直すこと（16kHz、モノラル、16ビット）、60 秒より後を切ること |
+| `frontend/src/hooks/useKeptAudioSession.test.ts` | 録音のセッション（マイクは自分では閉じない）（`createKeptAudioSession`、`useKeptAudioSession`）：どの経路でも track の `stop()` を呼ばない、使い回しのときは `start()` の同期の処理の中で `MediaRecorder.start()` を呼ぶ、片付けの順番、`getUserMedia` を待つ間の中断、録音の資源の安全策（`stopping` の間の中断で利用者の停止の `close()` を待つこと（KK1）、録音の成立の callback の中の利用者の停止の後に音量の取得と音声認識を始めないこと（KK4、KK5）、見張りのタイマーの `stopWaitedMs`、`stopLatencyMs` など）、診断の情報（`keptMic`） |
 | `frontend/src/pages/InterpreterPage.lifecycle.test.tsx` | 通訳画面の録音のライフサイクル：二重のタップ、中断（`hidden`、`pagehide`、戻る、外れる）でマイクを閉じ、次の録音で開き直すこと、古いセッションと古い問い合わせの結果、読み上げの中断（`AudioBufferSourceNode` の `stop()` と `disconnect()`、外れるときの `AudioContext` の `close()`）、bfcache から戻ったとき |
 | `frontend/src/pages/InterpreterPage.keptMic.test.tsx` | 10 回続けて録音すると（間に読み上げをはさんでも）毎回マイクを開いて閉じること、読み上げの `AudioContext`（`resume()` をタップの中で `fetch` の前に呼ぶ、`resume()` の拒否と `running` でないとき、古い `resume()` の拒否、見張りのタイマー、`decodeAudioData` と `start()` の失敗）、マイクの音が来ないときの検出、`?diag` のときの「コピー」の JSON、録音が終わったらマイクを閉じること（翻訳を待たない、最後のデータがそろうまでは閉じない、読み上げと文字の入力の間は閉じたまま、`hidden` ではすぐ閉じる）、iPhone で音声認識を使わず、声の大きさで棒グラフを動かし、録音を送ること |
 | `frontend/src/App.keptMic.test.tsx` | 言語の選択の画面に戻った後もマイクは閉じていて、もう一度選んで録音すると開き直すこと |
@@ -194,11 +199,11 @@ npm test
 利用者向けの文言を選んだ2つの言語で表示すること（[ui.md](ui.md)）は、次のテストで確かめます。画面のテストの期待する文言は、既定の日本語と英語の組み合わせでは helper `jaEn` で作ります。エラーのときの `console.warn` は、ログを確かめるテスト以外では `beforeEach` で出力を止めています。
 
 - `getLocalizedMessage` が、2つの言語（`ja` と `en`、`th` と `vi` など）の文言を選んだ順に空行をはさんで連結すること、辞書にない言語では英語になること、選んだ言語が1つだけのときはその言語の文言だけ、1つもないときは英語の文言になること（`messages.test.ts`）
-- 17 の文言のすべてのキーに、7言語の空でない文言がそろっていること。`recording_start_failed`、`recording_failed`、`microphone_no_audio` の7言語の文言が決めたとおりであること（日本語だけ句点なし）。読み上げの文言の 500 が `TTS_MAX_CHARS` から作られること。`request_timeout` の英語の文言のアポストロフィが U+2019 であること。2つの文からなる日本語の文言（写真の翻訳のほかの 11 のキー）が決めたとおりで、文と文の間が改行の2行であること。17 のキーすべての日本語の文言が、句点（。）も読点（、）も含まないこと（`messages.test.ts`）
+- すべてのキーに、7言語の空でない文言がそろっていること。`recording_start_failed`、`recording_failed`、`microphone_no_audio` の7言語の文言が決めたとおりであること（日本語だけ句点なし）。読み上げの文言の 500 が `TTS_MAX_CHARS` から作られること。`request_timeout` の英語の文言のアポストロフィが U+2019 であること。2つの文からなる日本語の文言（写真の翻訳のほかの 11 のキー）が決めたとおりで、文と文の間が改行の2行であること。すべてのキーの日本語の文言が、句点（。）も読点（、）も含まないこと（`messages.test.ts`）
 - 13 の文言のそれぞれが、実際の画面で選んだ2つの言語（主にタイ語とベトナム語。ほかにベトナム語とタイ語の順、韓国語と英語）で表示されること（`InterpreterPage messages in the two selected languages`）
 - 対応する文言がない status（502）、ネットワークのエラー（`fetch` の reject）、JSON として読めない応答で汎用のエラーの文言を表示し、`HTTP`、`502`、`Failed to fetch`、Backend の `error` の文字列を表示しないこと
 - Frontend の timeout では「うまく翻訳できませんでした」、Backend の 504 では「処理に時間がかかっています」を表示すること
-- エラーのとき、`console.warn` にエンドポイント、status、エラーの種類（Backend の `code`、`frontend_timeout`、`recording_too_large_before_send`、`TypeError` など）が残り、発話の内容、翻訳の結果、`e.message`、Backend の `error` の文字列が残らないこと（`api.test.ts` と `InterpreterPage.test.tsx`）
+- エラーのとき、`console.warn` にエンドポイント、status、エラーの種類（Backend の `code`、`frontend_timeout`、`TypeError` など）が残り、発話の内容、翻訳の結果、`e.message`、Backend の `error` の文字列が残らないこと（`api.test.ts` と `InterpreterPage.test.tsx`）
 - ログの `reason` に入る `code` が `^[a-z0-9_]{1,64}$` に一致しない場合（大文字、空白、65 文字、日本語、改行、空文字）は `invalid` になり、元の文字列がログに出ないこと。一致する場合（`upstream_busy`、許可リストにない `some_new_code`、64 文字）はそのまま出ること。表示の判定は変わらないこと（`api.test.ts`。`/api/tts` は `InterpreterPage.test.tsx`）
 - 読み上げで表示する文言がない場合（502、ネットワークのエラー）に、何も表示しないこと
 
@@ -241,12 +246,12 @@ iPhone の Safari と Chrome のそれぞれで、ブラウザを終了してか
 
 成功の条件：
 
-- 1 と 2 で、お知らせは最初の1回だけ、毎回翻訳が出る、「しん」が別の名前にならない、読み上げが最後まで鳴り、直後の録音も成功する
+- 1 と 2 で、毎回翻訳が出る、「しん」が別の名前にならない、読み上げが最後まで鳴り、直後の録音も成功する
 - 3 と 4 で、録音できたか、できなかったときに `microphone_no_audio`（「マイクの音を受け取れませんでした」「ブラウザを一度終了してから開き直してください」の2行）が出たかを記録する（検出が働くことが条件。録音できるかどうかは iPhone の動きなので条件にしない）
 - 読み上げの音量：ふつうに聞こえることが条件。小さい（受話口から鳴る、など）ときは失敗とし、扱いを利用者が決める（マイクを開いたまま鳴らすと、iPhone が音の出口を変えることがあるため）
 - 診断：「コピー」の JSON の `diagnostics.events` で、正常に鳴り終わった読み上げについて `tts_ended_timeout` が 0 件であること（見張りのタイマーが誤って働いていないこと）。`no_audio_detected` の有無も確かめる
 
-判断の仕方：1 か 2 が失敗なら、マイクの扱い（マイクを開いたまま使い回す作り）の動きを見直す。
+判断の仕方：1 か 2 が失敗なら、マイクの扱い（録音のたびに開いて閉じる作り）の動きを見直す。
 
 #### マイクを自動で閉じる形の実機の確認
 
@@ -278,10 +283,10 @@ PR A の「閉じずに使い回す」を、「録音が終わったらすぐ閉
 
 #### PR B（録音中の画面）の実機の確認
 
-PR B で、録音中にグレーの画面（録音中の画面。[ui.md](ui.md) の「録音中の画面」）を出し、画面のタップで話し終われるようにしました。読み上げの時間の記録（[speech-flow.md](speech-flow.md) の「9. TTS」の「読み上げの時間の記録」）も足しました。確かめるときは、ステージング（`https://staging.gotalk.chiemaru.com/?diag`）で、iPhone の Safari で行います。手順ごとに、期待値を先に伝えてから行います。
+PR B で、録音中にグレーの画面（録音中の画面。[ui.md](ui.md) の「録音中の画面」）を出し、画面のタップで話し終われるようにしました。読み上げの時間の記録（[speech-flow.md](speech-flow.md) の「9. TTS」の「読み上げの時間の記録」）も足しました。確かめるときは、ステージング（`https://staging.gotalk.chiemaru.com/?diag`）で、iPhone の Safari で行います。手順ごとに、期待値を先に伝えてから行います。今の iPhone では音声認識を使わないので、録音中に話した文字は出ず、棒グラフは声の大きさで動きます。文字が出ることと、文字で棒グラフが動くことは、Android かパソコンのブラウザで確かめます。
 
 1. Safari を終了してから開き、国旗をタップする
-   - 期待値：すぐにグレーの画面が出て、押した国旗の言語で案内の文言（日本語なら「話し終わったら画面をタップしてください」）、下に × のボタンが出る。マイクの準備ができると ■ に変わる。マイクのお知らせは最初の1回だけ
+   - 期待値：すぐにグレーの画面が出て、押した国旗の言語で案内の文言（日本語なら「話し終わったら画面をタップしてください」）、下に × のボタンが出る。マイクの準備ができると ■ に変わる
 2. 話す
    - 期待値：話した文字がグレーの画面の上に出て、文字が増えている間だけ棒グラフが動く。黙ると1秒ほどで棒が止まる。長く話すと、文字が下に流れて最新の文字が見え続ける。国旗のまわりは動かない
 3. 画面の真ん中をタップする
@@ -357,7 +362,7 @@ GOTALK-17 で、読み上げの前に音の扱いを `play-and-record` と宣言
 
 | 領域 | 対象 |
 | --- | --- |
-| Backend API | `/health`、`/api/interpret`、`/api/translate`、`/api/tts` |
+| Backend API | `/health`、`/api/interpret`、`/api/translate`、`/api/tts`、`/api/photo` |
 | 文字起こし | OpenAI Audio Transcriptions API wrapper、言語判定結果の照合、`language_mismatch` |
 | 翻訳 | OpenAI Responses API wrapper、翻訳 prompt、JSON response parse |
 | 翻訳方向 | `/api/interpret` の判定言語による方向決定、`/api/translate` の `language_mismatch` |
@@ -366,7 +371,7 @@ GOTALK-17 で、読み上げの前に音の扱いを `play-and-record` と宣言
 | TTS | OpenAI Realtime API（偽の WebSocket サーバー）、`audio/wav` response、TTS error |
 | 費用の上限とキャンセル | 入力の上限、`max_output_tokens`、OpenAI の呼び出しの最大回数、OpenAI のエラーの変換、deadline とキャンセル、Frontend の timeout |
 | Frontend 録音 | `MediaRecorder`、`getUserMedia`、国旗ボタンによる録音フロー |
-| Frontend API 利用 | `/api/interpret`（`speaker`、`myLanguage`、`theirLanguage`）、`/api/translate`、`/api/tts`、`language_mismatch` |
+| Frontend API 利用 | `/api/interpret`（`speaker`、`myLanguage`、`theirLanguage`）、`/api/translate`、`/api/tts`、`/api/photo`、`language_mismatch` |
 | Frontend UI | 翻訳結果、バックトランスレーション、履歴、読み上げボタン、エラー表示 |
 
 ## 5. ビルド確認
@@ -424,9 +429,15 @@ Frontend:
 
 Backend:
 
+- `gofmt -l .`（出力があれば失敗）
 - `go vet ./...`
 - `go test ./...`
 - `go build -o /tmp/gotalk-backend .`
+
+反映の仕組みとサーバーの設定：
+
+- `bash deploy/test/run.sh`（[ci-cd.md](ci-cd.md) の「Deploy scripts」）
+- `bash deploy/test/nginx.sh`（[server-setup.md](server-setup.md) の「6. テスト」）
 
 coverage は Frontend だけを計測しています。`npm run test:coverage`（`vitest run --coverage`）が `@vitest/coverage-v8` で計測し、`frontend/vitest.config.ts` ではしきい値を設定していません。計測対象は `src/**/*.{ts,tsx}` で、`src/main.tsx`、`src/App.tsx`、`src/pages/TtsTestPage.tsx` は計測対象から除外しています。Backend は CI で `go test ./...` を実行するだけで、coverage は計測していません。
 

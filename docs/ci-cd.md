@@ -85,6 +85,8 @@ CI は実行のたびに 1.27 系の最新パッチをセットアップしま�
 
 `bash deploy/test/run.sh` で、反映の仕組み（3 章）を確かめます。`docker`、`curl`、`gh`、`ssh` は `deploy/test/fake` の代わりを使うので、どこにもつながりません。`cd.yml` と `cd-staging.yml` が手動だけで始まることと、鍵を読む job が決まりどおりであることも確かめます。
 
+続けて `bash deploy/test/nginx.sh` で、サーバーの nginx の設定を本物の nginx で確かめます（[server-setup.md の「6. テスト」](server-setup.md#6-テスト)）。
+
 `ci.yml` の各 action（`actions/checkout@v7`、`actions/setup-node@v7`、`actions/setup-go@v7`）は、Node.js 24 で動くメジャーバージョンです。
 
 `go vet` の前に gofmt の確認 step を実行します。`gofmt -l .` が整形されていないファイルを 1 件でも表示した場合は、そのファイル名を出力して job を失敗させます。
