@@ -134,12 +134,27 @@ func (e *quotaError) Error() string {
 	}
 }
 
-// quotaState is the saved state. Months has the current month and, near its end, the next one.
+// quotaState is what was used, in nanodollars, so that small calls are added as they cost. months
+// has the current month and, near its end, the next one.
 type quotaState struct {
-	Date   string         `json:"date"`
-	Used   int            `json:"used"`
-	Months map[string]int `json:"months"`
+	date   string
+	used   int64
+	months map[string]int64
 }
+
+// quotaRecord is the saved form of quotaState. Used and Months are whole units, rounded up, as in
+// the versions that counted only those: this version reads their file, and they read this one after
+// a rollback. UsedNano and MonthsNano add the exact values.
+type quotaRecord struct {
+	Date       string           `json:"date"`
+	Used       int              `json:"used"`
+	Months     map[string]int   `json:"months"`
+	UsedNano   int64            `json:"used_nano"`
+	MonthsNano map[string]int64 `json:"months_nano"`
+}
+
+// maxSavedUnits is far above any real use, and small enough to be counted in nanodollars.
+const maxSavedUnits = 1_000_000_000
 
 // quota counts the units used today (JST) and this month (UTC, as OpenAI's monthly budget does),
 // and keeps them in a file, so that a restart does not reset them.
@@ -171,16 +186,36 @@ func quotaMonths(t time.Time) []string {
 	return months
 }
 
-func (s quotaState) valid() bool {
-	if _, err := time.Parse(time.DateOnly, s.Date); err != nil || s.Used < 0 || len(s.Months) == 0 {
-		return false
+func (s quotaState) record() quotaRecord {
+	r := quotaRecord{Date: s.date, Used: unitsFor(s.used), Months: map[string]int{}, UsedNano: s.used, MonthsNano: s.months}
+	for m, nano := range s.months {
+		r.Months[m] = unitsFor(nano)
 	}
-	for m, used := range s.Months {
-		if _, err := time.Parse(monthFormat, m); err != nil || used < 0 {
-			return false
+	return r
+}
+
+// state returns ok=false for a record that cannot be used.
+func (r quotaRecord) state() (s quotaState, ok bool) {
+	if _, err := time.Parse(time.DateOnly, r.Date); err != nil || r.Used < 0 || r.Used > maxSavedUnits || len(r.Months) == 0 {
+		return quotaState{}, false
+	}
+	s = quotaState{date: r.Date, used: savedNano(r.Used, r.UsedNano), months: map[string]int64{}}
+	for m, used := range r.Months {
+		if _, err := time.Parse(monthFormat, m); err != nil || used < 0 || used > maxSavedUnits {
+			return quotaState{}, false
 		}
+		s.months[m] = savedNano(used, r.MonthsNano[m])
 	}
-	return true
+	return s, true
+}
+
+// savedNano returns the exact value only when it belongs to the units saved with it. Otherwise (a
+// file of an earlier version, or units changed by hand) the units count, so nothing used is lost.
+func savedNano(units int, nano int64) int64 {
+	if nano >= 0 && unitsFor(nano) == units {
+		return nano
+	}
+	return int64(units) * nanoPerUnit
 }
 
 // newQuota reads the saved state. Only a file that does not exist starts from 0; one that cannot
@@ -191,21 +226,26 @@ func newQuota(path string, dailyLimit, monthLimit int, now func() time.Time) *qu
 	if errors.Is(err, fs.ErrNotExist) {
 		return q
 	}
+	var saved quotaRecord
 	if err == nil {
-		err = json.Unmarshal(b, &q.state)
+		err = json.Unmarshal(b, &saved)
 	}
-	if err != nil || !q.state.valid() {
+	ok := false
+	if err == nil {
+		q.state, ok = saved.state()
+	}
+	if !ok {
 		log.Printf("limit: limit_type=quota_state_error: the quota file cannot be used; OpenAI calls are stopped until it is repaired or removed and the server is restarted")
 		q.broken = true
 	}
 	return q
 }
 
-// reservation is the most units one OpenAI call can use, taken from the quota before the call.
+// reservation is the most one OpenAI call can cost, taken from the quota before the call.
 // Without a call to settle they stay used: the call may have reached OpenAI.
 type reservation struct {
 	q      *quota
-	units  int
+	nano   int64
 	date   string
 	months []string
 }
@@ -219,34 +259,37 @@ func (q *quota) reserve(units int) (*reservation, error) {
 		return nil, &quotaError{state: true}
 	}
 	now := q.now()
-	r := &reservation{q: q, units: units, date: quotaDate(now), months: quotaMonths(now)}
-	next := quotaState{Date: r.date, Months: map[string]int{}}
-	if q.state.Date == r.date {
-		next.Used = q.state.Used
+	r := &reservation{q: q, nano: int64(units) * nanoPerUnit, date: quotaDate(now), months: quotaMonths(now)}
+	next := quotaState{date: r.date, months: map[string]int64{}}
+	if q.state.date == r.date {
+		next.used = q.state.used
 	}
+	// The limits are whole units, so a sum is over one exactly when it is over it rounded up.
 	for _, m := range r.months {
-		used := q.state.Months[m]
-		if used+units > q.monthLimit {
-			return nil, &quotaError{monthly: true, used: used, limit: q.monthLimit}
+		used := q.state.months[m]
+		if unitsFor(used+r.nano) > q.monthLimit {
+			return nil, &quotaError{monthly: true, used: unitsFor(used), limit: q.monthLimit}
 		}
-		next.Months[m] = used + units
+		next.months[m] = used + r.nano
 	}
-	if next.Used+units > q.dailyLimit {
-		return nil, &quotaError{used: next.Used, limit: q.dailyLimit}
+	if unitsFor(next.used+r.nano) > q.dailyLimit {
+		return nil, &quotaError{used: unitsFor(next.used), limit: q.dailyLimit}
 	}
-	next.Used += units
+	next.used += r.nano
 	if err := q.save(next); err != nil {
 		// OpenAI is not called, so the units in memory stay as they were.
 		return nil, &quotaError{state: true}
 	}
 	q.state = next
+	used, monthUsed := unitsFor(next.used), unitsFor(next.months[r.months[0]])
 	log.Printf("quota: units=%d used=%d remaining=%d month_used=%d month_remaining=%d",
-		units, next.Used, q.dailyLimit-next.Used, next.Months[r.months[0]], q.monthLimit-next.Months[r.months[0]])
+		units, used, q.dailyLimit-used, monthUsed, q.monthLimit-monthUsed)
 	return r, nil
 }
 
-// settle replaces the reserved units with the cost reported by OpenAI. With err (no usable usage)
-// the reservation stays as it is. A day or month that has already ended is left alone.
+// settle replaces the reservation with the cost reported by OpenAI, without rounding it. With err
+// (no usable usage) the reservation stays as it is. A day or month that has already ended is left
+// alone.
 func (r *reservation) settle(nano int64, err error) {
 	if r == nil || err != nil {
 		return
@@ -254,21 +297,21 @@ func (r *reservation) settle(nano int64, err error) {
 	q := r.q
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	diff := unitsFor(nano) - r.units
-	r.units += diff // a second call changes nothing
+	diff := nano - r.nano
+	r.nano = nano // a second call changes nothing
 	if diff == 0 {
 		return
 	}
 	if diff > 0 {
-		log.Printf("WARN: quota: a call used %d units more than it reserved", diff)
+		log.Printf("WARN: quota: a call used %.3f units more than it reserved", float64(diff)/nanoPerUnit)
 	}
-	next := quotaState{Date: q.state.Date, Used: q.state.Used, Months: maps.Clone(q.state.Months)}
-	if next.Date == r.date {
-		next.Used += diff
+	next := quotaState{date: q.state.date, used: q.state.used, months: maps.Clone(q.state.months)}
+	if next.date == r.date {
+		next.used += diff
 	}
 	for _, m := range r.months {
-		if _, ok := next.Months[m]; ok {
-			next.Months[m] += diff
+		if _, ok := next.months[m]; ok {
+			next.months[m] += diff
 		}
 	}
 	if err := q.save(next); err != nil {
@@ -277,12 +320,12 @@ func (r *reservation) settle(nano int64, err error) {
 		return
 	}
 	q.state = next
-	log.Printf("quota: settled units=%d used=%d", r.units, next.Used)
+	log.Printf("quota: settled units=%.3f used=%d", float64(nano)/nanoPerUnit, unitsFor(next.used))
 }
 
 // save replaces the file with a rename, so that a crash never leaves a half-written one.
 func (q *quota) save(s quotaState) error {
-	b, err := json.Marshal(s)
+	b, err := json.Marshal(s.record())
 	if err != nil {
 		return err
 	}
