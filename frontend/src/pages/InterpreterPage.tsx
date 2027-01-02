@@ -177,6 +177,8 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
   const [backTranslation, setBackTranslation] = useState('')
   // 写真の翻訳の行の一覧。空でないときは、翻訳のカードに元の行と訳の行を1組ずつ並べる（逆翻訳の欄は出さない）
   const [photoLines, setPhotoLines] = useState<PhotoLine[]>([])
+  // 読み上げている写真の行の番号。まとめての読み上げと、読み上げていないときは null
+  const [speakingLine, setSpeakingLine] = useState<number | null>(null)
   const [errorMessage, setErrorMessage] = useState('')
   const [isEditing, setIsEditing] = useState(false)
   const [editValue, setEditValue] = useState('')
@@ -687,13 +689,15 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
 
   // 読み上げを AudioContext で鳴らす（docs/speech-flow.md の「読み上げ」）。マイクを開いたまま <audio> で鳴らすと、
   // 次の録音が壊れるため、<audio> は使わない（失敗しても <audio> に切り替えて鳴らし直さない）
-  const handleSpeak = async () => {
+  // text は読み上げる文。photoLine は、写真の1行だけを読むときの行の番号
+  const handleSpeak = async (text: string, photoLine: number | null = null) => {
     if (statusRef.current !== 'ready') return
+    setSpeakingLine(photoLine)
     // 読み上げの時間の記録（docs/speech-flow.md の「読み上げ」）。events の at が時刻
     audioSession.logEvent('tts_tap')
     setErrorMessage('')
     // 上限を超える翻訳の結果は読み上げない（翻訳の結果の表示はそのまま）
-    if (isTooLongForTts(ttsText)) {
+    if (isTooLongForTts(text)) {
       showMessage('tts_too_long')
       return
     }
@@ -737,7 +741,6 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
     ttsSeqRef.current += 1
     const ttsId = ttsSeqRef.current
     activeTtsIdRef.current = ttsId
-    const text = ttsText
     const controller = new AbortController()
     ttsControllerRef.current = controller
     const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS.tts)
@@ -1003,6 +1006,11 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
   // 写真を選べるのは idle と ready のときだけ（原文の入力と編集の間も選べない）
   const canTakePhoto = !isEditing && (status === 'idle' || status === 'ready')
 
+  // 写真の行ごとの読み上げのボタン。1行だけの写真では、大きいボタンと同じになるので出さない
+  const hasLineButtons = photoLines.length > 1
+  // 写真の訳が長くてまとめて読み上げられないときは、大きいボタンを出さない（行ごとのボタンで読む）
+  const canSpeakAll = !!translatedText && !(hasLineButtons && isTooLongForTts(ttsText))
+
   const canTapFlag = (i: 0 | 1): boolean => {
     if (status === 'recording') return recordingFlagIndex === i
     return status === 'idle' || status === 'ready'
@@ -1167,15 +1175,28 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
 
         {status !== 'recording' && (
           <div className="translation-card">
-            <div className="translation-card__body">
+            <div className={`translation-card__body${hasLineButtons ? ' translation-card__body--photo' : ''}`}>
               <div className="translation-card__main">
                 {photoLines.length > 0 ? (
                   // 写真の翻訳：元の行と訳の行を1組ずつ並べる。逆翻訳の欄は出さない
                   <ul className="photo-lines">
                     {photoLines.map((photoLine, i) => (
                       <li key={i} className="photo-lines__item">
-                        <p className="photo-lines__source">{photoLine.source}</p>
-                        <p className="photo-lines__translation">{photoLine.translation}</p>
+                        <div className="photo-lines__text">
+                          <p className="photo-lines__source">{photoLine.source}</p>
+                          <p className="photo-lines__translation">{photoLine.translation}</p>
+                        </div>
+                        {hasLineButtons && (
+                          <button
+                            type="button"
+                            className={`photo-lines__speak${status === 'speaking' && speakingLine === i ? ' photo-lines__speak--speaking' : ''}`}
+                            onClick={() => handleSpeak(photoLine.translation, i)}
+                            disabled={status !== 'ready'}
+                            aria-label={`${i + 1}行目を発声する`}
+                          >
+                            <SpeakerIcon size={24} />
+                          </button>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -1209,11 +1230,11 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
                 )}
               </div>
 
-              {translatedText && (
+              {canSpeakAll && (
                 <button
                   type="button"
-                  className={`speak-icon-button${status === 'speaking' ? ' speak-icon-button--speaking' : ''}`}
-                  onClick={handleSpeak}
+                  className={`speak-icon-button${status === 'speaking' && speakingLine === null ? ' speak-icon-button--speaking' : ''}`}
+                  onClick={() => handleSpeak(ttsText)}
                   disabled={status !== 'ready'}
                   aria-label="発声する"
                 >
@@ -1339,9 +1360,9 @@ function CancelIcon() {
   )
 }
 
-function SpeakerIcon() {
+function SpeakerIcon({ size = 40 }: { size?: number }) {
   return (
-    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
       <path d="M15.54 8.46a5 5 0 010 7.07" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
     </svg>

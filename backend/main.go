@@ -508,6 +508,11 @@ func interpretHandler(w http.ResponseWriter, r *http.Request) {
 		ttsText = translatedText
 	}
 
+	// The translation is from srcLang, and the back-translation from tgtLang.
+	translatedText = dropJapaneseTitles(srcLang, transcribedText, translatedText)
+	ttsText = dropJapaneseTitles(srcLang, transcribedText, ttsText)
+	backTranslation = dropJapaneseTitles(tgtLang, translatedText, backTranslation)
+
 	log.Printf("interpret result: %s -> %s", logLang(srcLang.ID), logLang(tgtLang.ID))
 
 	w.Header().Set("Content-Type", "application/json")
@@ -537,7 +542,7 @@ func translatePrompt(src, tgt LangInfo, text string) string {
 			"- %s\n"+
 			"- Placeholder は変更・削除・分割・翻訳せず、完全一致で保持すること。\n\n"+
 			"Text: %q",
-		src.Label, tgt.Label, tgt.ID, properNounRule+fromJapaneseRule(src)+nameFormRule(tgt), nameOrderRule(src.ID, tgt.ID), text,
+		src.Label, tgt.Label, tgt.ID, properNounRule+fromJapaneseRule(src)+nameFormRule(tgt), nameOrderRule(src.ID, tgt.ID)+personRule(src, tgt), text,
 	)
 }
 
@@ -550,7 +555,7 @@ func backTranslatePrompt(src, tgt LangInfo, text string) string {
 			"- %s\n"+
 			"- Placeholder は変更・削除・分割・翻訳せず、完全一致で保持すること。\n\n"+
 			"Text: %q",
-		tgt.Label, src.Label, src.ID, backNameOrderRule(src.ID, tgt.ID), text,
+		tgt.Label, src.Label, src.ID, backNameOrderRule(src.ID, tgt.ID)+personRule(tgt, src), text,
 	)
 }
 
@@ -720,7 +725,7 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 				"- NEVER generate proper nouns (names, places, etc.) not explicitly present in the input. Example: 'でありか新' must NOT become 'Arida Shin' — translate those exact characters as-is.\n"+
 				"- If the input is unnatural or garbled, translate it as-is without attempting to repair it.\n"+
 				"- "+properNounRule+fromJapaneseRule(lang0, lang1)+nameFormRule(lang0, lang1)+"\n"+
-				"- "+pairNameOrderRule(lang0.ID, lang1.ID)+"\n"+
+				"- "+pairNameOrderRule(lang0.ID, lang1.ID)+pairPersonRule(lang0, lang1)+"\n"+
 				"- Do NOT force the input into a candidate language if it clearly belongs to neither.\n"+
 				"- Use language IDs (not labels) for sourceLanguage and targetLanguage.\n"+
 				"- Return ONLY a single-line JSON object. No markdown, no code block, no explanation.\n\n"+
@@ -783,6 +788,11 @@ func translateHandler(w http.ResponseWriter, r *http.Request) {
 		backTranslation = stripOuterQuotes(backTranslation)
 		ttsText = translatedText
 	}
+
+	// The translation is from srcLang, and the back-translation from tgtLang.
+	translatedText = dropJapaneseTitles(srcLang, req.Text, translatedText)
+	ttsText = dropJapaneseTitles(srcLang, req.Text, ttsText)
+	backTranslation = dropJapaneseTitles(tgtLang, translatedText, backTranslation)
 
 	log.Printf("translate result: %s -> %s", logLang(srcLang.ID), logLang(tgtLang.ID))
 
