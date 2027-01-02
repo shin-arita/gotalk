@@ -60,7 +60,7 @@ const (
 )
 
 // foreignNameFromJapanese gives a name written in katakana its usual spelling again.
-const foreignNameFromJapanese = "When the input is Japanese, write a foreign name, place or brand that is in katakana, and a Chinese or Korean family name, the way it is usually written in the target language, not letter by letter (examples in English: マイケル・ジャクソン → Michael Jackson, バンコク → Bangkok, 王さん → Mr. or Ms. Wang). Never leave katakana in the translation."
+const foreignNameFromJapanese = "When the input is Japanese, write a foreign name, place or brand that is in katakana, and a Chinese or Korean family name, the way it is usually written in the target language, not letter by letter (examples in English: マイケル・ジャクソン → Michael Jackson, バンコク → Bangkok, 王さん → Wang). Never leave katakana in the translation."
 
 // fromJapaneseRule returns foreignNameFromJapanese when one of the source languages is Japanese, with
 // a space before it, or nothing.

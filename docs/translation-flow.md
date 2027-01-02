@@ -168,7 +168,7 @@ Backend は条件に合う場合、固有名詞をプレースホルダに置き
 
 ## 8. TTS
 
-`ttsText` は読み上げに使うテキストです。保護なし経路と写真の翻訳では `translatedText` と同じ文字列です（写真の翻訳では、訳を全部まとめて読みます）。固有名詞保護が有効な場合は、翻訳結果のプレースホルダを読み上げ向けに復元した文字列になります。
+`ttsText` は読み上げに使うテキストです。保護なし経路と写真の翻訳では `translatedText` と同じ文字列です（写真の翻訳では、訳を全部まとめて読みます。行ごとのボタンでは、`ttsText` ではなくその行の `translation` を読みます）。固有名詞保護が有効な場合は、翻訳結果のプレースホルダを読み上げ向けに復元した文字列になります。
 
 Frontend は読み上げボタンが押されたときに、読み上げる文字が取っておいた音声の文字と違えば（取っておいた音声がなければ）、`/api/tts` へ `{ text: ttsText }` を送信します。同じなら `/api/tts` を呼びません。Backend の `/api/tts` は `POST` のみ受け付け、`OPENAI_API_KEY`、TTS model、voice を使って OpenAI Realtime API を呼び出します。TTS model は `OPENAI_TTS_MODEL`、未設定時は `gpt-realtime-2.1-mini` です。voice は `OPENAI_TTS_VOICE`、未設定時は `marin` です。
 

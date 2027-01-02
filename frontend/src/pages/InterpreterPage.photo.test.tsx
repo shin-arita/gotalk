@@ -174,6 +174,7 @@ const photoInput = () => document.querySelector<HTMLInputElement>('input[type="f
 const textarea = () => screen.queryByRole('textbox', { name: '原文を編集' }) as HTMLTextAreaElement | null
 const flagButton = (lang: Language) => screen.getByRole('button', { name: new RegExp(`^${lang.label}(で話す|の録音を停止)$`) })
 const speakButton = () => screen.queryByRole('button', { name: '発声する' })
+const lineSpeakButtons = () => [...document.querySelectorAll<HTMLButtonElement>('.photo-lines__speak')]
 const photoCalls = () => fetchMock.mock.calls.filter((call: unknown[]) => String(call[0]) === '/api/photo')
 const ttsCalls = () => fetchMock.mock.calls.filter((call: unknown[]) => String(call[0]) === '/api/tts')
 const photoForm = (i = 0) => (photoCalls()[i][1] as RequestInit).body as FormData
@@ -760,10 +761,46 @@ describe('InterpreterPage photo: result (GOTALK-7 6.1.3 to 6.1.5)', () => {
     expect(historyItems()[0].date).toBe(now.toLocaleDateString('ja-JP', { month: 'short', day: 'numeric' }))
   })
 
-  it('shows the too long message for a ttsText over 500 characters', async () => {
+  it('reads one line aloud with the button of that line', async () => {
+    renderPage()
+    await reachReadyByPhoto()
+    const buttons = lineSpeakButtons()
+    expect(buttons.map(b => b.getAttribute('aria-label'))).toEqual(['1行目を発声する', '2行目を発声する', '3行目を発声する'])
+    await act(async () => { fireEvent.click(buttons[1]) })
+    expect(ttsCalls()).toHaveLength(1)
+    expect(JSON.parse(String((ttsCalls()[0][1] as RequestInit).body))).toEqual({ text: 'Ramen' })
+    // 読み上げている行だけが緑になり、ほかのボタンは押せない
+    expect(lastStatus()).toBe('status:speaking')
+    expect(buttons.map(b => b.classList.contains('photo-lines__speak--speaking'))).toEqual([false, true, false])
+    expect(speakButton()).not.toHaveClass('speak-icon-button--speaking')
+    for (const b of [...buttons, speakButton()!]) expect(b).toBeDisabled()
+    expect(css()).toMatch(/\.photo-lines__speak\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/)
+  })
+
+  it('has no line button for a photo with one line', async () => {
+    renderPage()
+    photoResponse = () => Promise.resolve(okJson({ ...PHOTO_OK, lines: [PHOTO_OK.lines[1]], sourceText: 'ラーメン', translatedText: 'Ramen', ttsText: 'Ramen' }))
+    await reachReadyByPhoto()
+    expect(lineSpeakButtons()).toEqual([])
+    expect(speakButton()).not.toBeNull()
+  })
+
+  it('reads a photo over 500 characters only line by line', async () => {
+    renderPage()
+    const half = 'あ'.repeat(250)
+    const lines = [half, half].map(translation => ({ ...PHOTO_OK.lines[2], translation }))
+    photoResponse = () => Promise.resolve(okJson({ ...PHOTO_OK, lines, translatedText: `${half}\n${half}`, ttsText: `${half}\n${half}` }))
+    await reachReadyByPhoto()
+    expect(speakButton()).toBeNull()
+    await act(async () => { fireEvent.click(lineSpeakButtons()[0]) })
+    expect(JSON.parse(String((ttsCalls()[0][1] as RequestInit).body))).toEqual({ text: half })
+    expect(alertText()).toBeNull()
+  })
+
+  it('shows the too long message for one line over 500 characters', async () => {
     renderPage()
     const long = 'あ'.repeat(501)
-    photoResponse = () => Promise.resolve(okJson({ ...PHOTO_OK, translatedText: long, ttsText: long }))
+    photoResponse = () => Promise.resolve(okJson({ ...PHOTO_OK, lines: [{ ...PHOTO_OK.lines[2], translation: long }], translatedText: long, ttsText: long }))
     await reachReadyByPhoto()
     await act(async () => { fireEvent.click(speakButton()!) })
     expect(ttsCalls()).toHaveLength(0)

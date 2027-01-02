@@ -330,11 +330,59 @@
   word-break: break-word;
 }
 
+/* 行ごとの読み上げのボタンがある写真：まとめて読む大きいボタンは、行の幅を狭めないよう、一覧の上の右端に置く */
+.translation-card__body--photo {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.translation-card__body--photo .speak-icon-button {
+  order: -1;
+  align-self: flex-end;
+}
+
 /* 写真の翻訳：元の行（小さめ、薄い色）と訳の行（翻訳の文字の大きさ）を1組ずつ縦に並べる */
 .photo-lines {
   list-style: none;
   margin: 0 0 16px;
   padding: 0;
+}
+
+.photo-lines__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.photo-lines__text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 1行だけを読み上げるボタン。押せる範囲は 44px 角 */
+.photo-lines__speak {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background-color: var(--color-primary);
+  color: #ffffff;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.photo-lines__speak:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.photo-lines__speak--speaking:disabled {
+  background-color: #059669;
+  opacity: 1;
 }
 
 .photo-lines__item + .photo-lines__item {

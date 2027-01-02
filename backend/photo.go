@@ -230,7 +230,7 @@ func photoPrompt(lang0, lang1 LangInfo) string {
 		lang0.Label, lang0.ID, lang1.Label, lang1.ID,
 		lang1.Label, lang1.ID, lang0.Label, lang0.ID,
 		photoOtherLanguage, lang0.Label, lang0.ID,
-		nameFormRule(lang0, lang1), pairNameOrderRule(lang0.ID, lang1.ID),
+		nameFormRule(lang0, lang1), pairNameOrderRule(lang0.ID, lang1.ID)+pairPersonRule(lang0, lang1),
 		maxPhotoLines,
 	)
 }
@@ -413,6 +413,8 @@ func photoHandler(w http.ResponseWriter, r *http.Request) {
 	srcLangs := make([]string, len(lines))
 	tgtLangs := make([]string, len(lines))
 	for i, l := range lines {
+		l.Translation = dropJapaneseTitles(LangInfo{ID: l.SourceLanguage}, l.Source, l.Translation)
+		lines[i] = l
 		sources[i] = l.Source
 		translations[i] = l.Translation
 		srcLangs[i] = l.SourceLanguage
