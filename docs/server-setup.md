@@ -63,17 +63,29 @@ sudo bash deploy/server/setup.sh --check
 
 ## 3. OpenAI のキーを入れる
 
-本番とステージングで別のキーを使います。キーは画面にも命令の履歴にも残しません。次の命令は、手元ではなく、サーバーに入った画面の `~/gotalk-setup` で打ちます（5 章の命令も同じです）。`production` を `staging` に変えて、2回行います。
+本番とステージングで別のキーを使います。キーは画面にも命令の履歴にも残しません。
+
+**次の命令は、手元の Mac ではなく、サーバーに入った画面で打ちます。** Mac の標準のシェル（zsh）では `read -rsp` が同じように動かず、貼ったキーが画面と命令の履歴に残ります。
+
+- 打つ前に、行の頭がサーバーの利用者とサーバーの名前（`<人の利用者>@…`）になっていることを見ます
+- 1行ずつ貼ります。まとめて貼ると、次の行がキーとして読まれることがあります
+- `OpenAI のキー:` と出たときだけ、キーを貼って Enter を押します。文字が出ないのが正しい動きです。出なければ、キーを貼らずに止まります
+
+`production` を `staging` に変えて、2回行います。
 
 ```bash
+cd ~/gotalk-setup
+sudo -v    # パスワードを先に済ませ、キーの入力と混ざらないようにする
 e=production
-read -rsp 'OpenAI のキー: ' key; echo
+id gotalk-$e >/dev/null && read -rsp 'OpenAI のキー: ' key; echo
 printf 'OPENAI_API_KEY=%s\n' "$key" | sudo -u gotalk-$e sh -c "umask 077; cat > /home/gotalk-$e/gotalk-$e/.env"
 unset key
 sudo -iu gotalk-$e bash -s accept $e < deploy/cd/server-deploy.sh
 ```
 
 最後の命令は、今のフォルダの中身を正しいものとして記録します（[ci-cd.md の「サーバーのフォルダ」](ci-cd.md#サーバーのフォルダ)）。`.env` を変えたら、もう一度実行します。
+
+キーの命令は `.env` を丸ごと書き直します。ステージングのキーを入れ直したときは、5 章の合言葉ももう一度入れます。
 
 このあとの GitHub の鍵の設定と反映は [ci-cd.md の「3. CD」](ci-cd.md#3-cd) のとおりです。接続先の利用者は `gotalk-production` と `gotalk-staging` です。
 
@@ -97,8 +109,12 @@ ssh -N -L 3001:127.0.0.1:3001 <人の利用者>@<サーバー>
 
 ステージングは、合言葉を知っている人だけが使えます。合言葉は、パスワード管理のアプリなどで作った **英字と数字だけの 20 文字以上** にし、ほかで使っているものを使いません。画面にも命令の履歴にも残さずに `.env` に足します。
 
+**3 章と同じく、手元の Mac ではなく、サーバーに入った画面で、1行ずつ打ちます。** Mac で打つと、貼った合言葉が画面と命令の履歴に残ります。`ステージングの合言葉:` と出たときだけ貼ります。3 章のキーを先に入れておきます（後から入れると、合言葉が消えます）。
+
 ```bash
-read -rsp 'ステージングの合言葉: ' p; echo
+cd ~/gotalk-setup
+sudo -v
+id gotalk-staging >/dev/null && read -rsp 'ステージングの合言葉: ' p; echo
 printf 'STAGING_PASSWORD=%s\n' "$p" | sudo -u gotalk-staging sh -c "cat >> /home/gotalk-staging/gotalk-staging/.env"
 unset p
 sudo -iu gotalk-staging bash -s accept staging < deploy/cd/server-deploy.sh
