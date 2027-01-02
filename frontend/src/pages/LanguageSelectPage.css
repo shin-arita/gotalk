@@ -17,10 +17,15 @@
 }
 
 .app-title {
-  font-size: 34px;
-  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 41px;
   color: var(--color-primary);
-  letter-spacing: -0.5px;
+}
+
+.app-title .logo {
+  height: 35px;
 }
 
 /* ── 2×3 language card grid ── */

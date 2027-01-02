@@ -1,5 +1,6 @@
 import type { Language } from '../languages'
 import { LANGUAGES } from '../languages'
+import Logo from '../Logo'
 import './LanguageSelectPage.css'
 
 interface Props {
@@ -28,7 +29,7 @@ export default function LanguageSelectPage({ selectedLanguages, onSelectionChang
   return (
     <main className="language-select-page">
       <header className="page-header">
-        <h1 className="app-title">GoTalk</h1>
+        <h1 className="app-title"><Logo /></h1>
       </header>
 
       <section className="language-grid" aria-label="使用する言語を2つ選択">
