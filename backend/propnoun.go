@@ -423,13 +423,17 @@ func extractProperNouns(text string) ([]propNounEntry, error) {
 	var raws []rawEntry
 	surfaceIndex := map[string]int{} // surface → index in raws
 
-	// A full name in katakana (アリタ シン) comes first: its words are not in the dictionary as names.
-	for _, n := range katakanaFullNames(text) {
+	// The names written by their sound (アリタ シン) come first: the dictionary does not have them as names.
+	for _, n := range append(katakanaFullNames(text), spokenNames(text)...) {
 		if _, exists := surfaceIndex[n.surface]; exists {
 			continue
 		}
 		surfaceIndex[n.surface] = len(raws)
-		raws = append(raws, rawEntry{surface: n.surface, readings: []string{n.family, n.given}, ptype: propNounPerson, fullName: true})
+		raw := rawEntry{surface: n.surface, readings: []string{n.family}, ptype: propNounPerson}
+		if n.given != "" {
+			raw.readings, raw.fullName = append(raw.readings, n.given), true
+		}
+		raws = append(raws, raw)
 	}
 
 	for i := 0; i < len(tokens); i++ {

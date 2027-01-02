@@ -167,7 +167,7 @@ func checkIntroName(t *testing.T, name string, rec *httptest.ResponseRecorder, m
 func TestTranslateHandler_NameOrderRuleInThePrompts(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	for _, tc := range []struct{ text, source, target, rule, back string }{
-		{"わたしのなまえはありたしんです", "ja", "en", nameOrderSwap, nameOrderBack},
+		{"わたしのなまえはありたひなたです", "ja", "en", nameOrderSwap, nameOrderBack},
 		{"my name is minjun kim", "en", "ja", nameOrderFamilyFirst, nameOrderSwap},
 	} {
 		mock := newRecordingMock(t, openAITextResponse(`{"sourceLanguage":"`+tc.source+`","targetLanguage":"`+tc.target+`","translatedText":"x"}`), openAITextResponse("back"))
