@@ -18,9 +18,11 @@ const (
 	transcriptionsURL      = "https://api.openai.com/v1/audio/transcriptions"
 )
 
-// transcribePrompts holds language-specific hints to improve proper-noun recognition.
+// transcribePrompts holds language-specific hints to improve proper-noun recognition. Japanese names are
+// asked for in katakana: in Chinese characters they are a guess, and the reading that was said is lost
+// (ありたしん → 有田真 → Makoto Arita).
 var transcribePrompts = map[string]string{
-	"ja": "日本語の会話です。固有名詞（地名・駅名・施設名・店名・会社名・人名・ブランド名）はカタカナや漢字で正確に認識してください。",
+	"ja": "日本語の会話です。固有名詞（地名・駅名・施設名・店名・会社名・ブランド名）は、ふつうの書き方で正確に書いてください。日本人の名前は、漢字を当てずに、聞こえたとおりのカタカナで、姓と名の間を空けて書いてください（例：ヤマダ ハナコです。スズキさん）。",
 	"en": "English conversation. Transcribe proper nouns—people, places, stations, shops, companies, brands—accurately.",
 	"zh": "这是中文对话。请准确识别专有名词，包括人名、地名、站名、设施名、店铺名、公司名和品牌名。",
 	"ko": "한국어 대화입니다. 인명, 지명, 역명, 시설명, 상호명, 회사명, 브랜드명 등 고유명사를 정확하게 인식해주세요.",

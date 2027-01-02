@@ -57,7 +57,7 @@ flowchart LR
 | Backend | `backend/ratelimit.go` | 回数の制限（全体の流量、同時の処理数、1日と1か月の枠、IP ごとの制限） |
 | Backend | `backend/photo.go` | `/api/photo` の handler、画像と Structured Outputs の OpenAI 呼び出し（`callOpenAIVision`）、応答の確かめ |
 | Backend | `backend/propnoun.go` | 固有名詞抽出、プレースホルダ保護、復元、検証、リトライ |
-| Backend | `backend/nameorder.go`、`backend/japanesename.go` | 姓と名の順番の決まりと、日本人の名前の見分け（[proper-noun-protection.md](proper-noun-protection.md) の 11 章） |
+| Backend | `backend/nameorder.go`、`backend/japanesename.go`、`backend/spokenname.go` | 姓と名の順番の決まりと、日本人の名前の見分け（[proper-noun-protection.md](proper-noun-protection.md) の 11 章と 12 章） |
 | Backend | `backend/wholetext.go` | 訳に文の一部が欠けたときの、1回だけのやり直し |
 | Backend | `backend/wav.go` | 受け取る録音の形（WAV）の確かめ |
 | Backend | `backend/languages.go`、`backend/langcodes.go` | 対応言語の表と、ログに出してよい言語コード |

@@ -156,12 +156,12 @@ var katakanaWordsRe = regexp.MustCompile(`[ァ-ヺー]+(?:[ 　・･=＝][ァ-�
 // katakanaFullName is a Japanese full name in katakana: surface is family, a space and given.
 type katakanaFullName struct{ surface, family, given string }
 
-// katakanaFullNames returns the names in text like アリタ シン: two words with a space between them, of
-// which the first is clearly the family name.
+// katakanaFullNames returns the names in text like アリタ シン: two words with a space or ・ between them,
+// of which the first is clearly the family name.
 func katakanaFullNames(text string) []katakanaFullName {
 	var names []katakanaFullName
 	for _, s := range katakanaWordsRe.FindAllString(text, -1) {
-		parts := strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '　' })
+		parts := strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(" 　・･", r) })
 		if len(parts) != 2 {
 			continue
 		}

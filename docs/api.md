@@ -258,7 +258,7 @@ Response 例:
 
 文字起こし経路の処理は次のとおりです。
 
-1. `OPENAI_TRANSCRIBE_MODEL`（未設定時は `gpt-transcribe`）に音声を1回だけ送る。選択した2言語を `languages[]`、2言語分のプロンプト（`transcribePrompts`）を `prompt` として送る。失敗した場合と、文字が空の場合は HTTP 502 `transcription failed` を返す
+1. `OPENAI_TRANSCRIBE_MODEL`（未設定時は `gpt-transcribe`）に音声を1回だけ送る。選択した2言語を `languages[]`、2言語分のプロンプト（`transcribePrompts`。日本人の名前は、聞こえたとおりのカタカナで書くよう頼む）を `prompt` として送る。失敗した場合と、文字が空の場合は HTTP 502 `transcription failed` を返す
 2. 応答の `languages` の言語コードを選択言語と照合する（`resolveSpokenLanguage`）。地域まで同じものを優先し、なければ地域を除いて比べる（`zh` は `zh-CN`、`zh-TW` の両方に一致する）
 3. 片方だけに一致すれば、それを翻訳元にする。両方に一致したとき（`zh-CN` と `zh-TW` の組で `zh` が返ったときなど）と、言語が返らなかったときは、`speaker` を翻訳元にする。`speaker` もなければ HTTP 502 `language detection failed` を返す
 

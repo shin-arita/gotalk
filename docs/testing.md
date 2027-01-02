@@ -20,6 +20,7 @@ Backend のテストファイルは次のとおりです。
 | `backend/languages_test.go` | 言語の対応表と Frontend の `languages.ts` の一致、言語の検証、クライアントの `label` を使わないこと、`/api/interpret` のフィールドの上限と URL の query の値を使わないこと |
 | `backend/limits_test.go` | 入力の上限、`max_output_tokens`、OpenAI の呼び出しの最大回数、OpenAI のエラーの変換、キャンセルと deadline、CORS のヘッダがないこと、HTTP サーバーの設定と graceful shutdown |
 | `backend/photo_test.go` | `/api/photo`（写真の翻訳。GOTALK-7）：応答の形、OpenAI への頼みの中身、入力の不正、出力の確かめ、OpenAI のエラー、deadline、呼び出しは1回だけ、ログに写真と文字が出ないこと |
+| `backend/spokenname_test.go` | 聞こえたとおりに書かれた日本人の名前（アリタシン、ありたしん）の読みと、名前でない言葉を名前にしないこと |
 | `backend/transcribe_test.go` | 文字起こしの呼び出しと、話した言語の決め方（`resolveSpokenLanguage`） |
 | `backend/wav_test.go` | 受け取る録音の形、空の録音、見出しの長さと速さを使わないこと |
 | `backend/japanesename_test.go` | 日本人の名前の見分けと、姓名の順番と書き方 |
