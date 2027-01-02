@@ -10,6 +10,7 @@ import { shouldUseRecognition } from '../audio/recognitionSupport'
 import { recordingToWav } from '../audio/wav'
 import { useKeptAudioSession } from '../hooks/useKeptAudioSession'
 import type { AudioSessionAbortReason, AudioSessionStartFailure } from '../hooks/useKeptAudioSession'
+import Logo from '../Logo'
 import DiagnosticsPanel from './DiagnosticsPanel'
 import './InterpreterPage.css'
 
@@ -1068,7 +1069,7 @@ export default function InterpreterPage({ selectedLanguages, onBack, showDiagnos
       onClickCapture={isEditing ? handleEditOutsideTap : undefined}
     >
       <header className="interpreter-header" inert={underlayInert}>
-        <h1 className="interpreter-title" onClick={handleBack} role="button" aria-label="トップ画面へ戻る">GoTalk</h1>
+        <h1 className="interpreter-title" onClick={handleBack} role="button" aria-label="トップ画面へ戻る"><Logo /></h1>
       </header>
 
       {selectedLanguages.length === 2 && (

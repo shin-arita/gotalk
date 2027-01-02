@@ -38,7 +38,7 @@ describe('LanguageSelectPage rendering', () => {
 
   it('renders the app title', () => {
     renderPage()
-    expect(screen.getByText('GoTalk')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'GoTalk' })).toBeInTheDocument()
   })
 
   it('selected card has aria-pressed=true', () => {
